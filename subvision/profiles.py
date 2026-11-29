@@ -7,7 +7,8 @@ and automatically detects the foreground Windows process via pure `ctypes`
 (zero extra dependencies).
 """
 
-from typing import Dict, List, Optional
+import os
+from typing import Dict, List, Optional, Tuple
 
 from subvision.window_tracker import get_foreground_window_info
 
@@ -21,6 +22,47 @@ def get_foreground_process_name() -> Optional[str]:
     if info and info.process_name:
         return info.process_name
     return None
+
+
+def running_programs(proc_root: str = "/proc") -> List[Tuple[str, str]]:
+    """
+    Linux: (file name, full path) of running programs, newest first. Wayland doesn't tell
+    apps which window has focus, so profiles follow what has been started instead.
+    """
+    found = []
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return []
+    for pid in filter(str.isdigit, entries):
+        try:
+            with open(os.path.join(proc_root, pid, "cmdline"), "rb") as f:
+                path = f.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+            with open(os.path.join(proc_root, pid, "stat"), encoding="utf-8", errors="replace") as f:
+                started = int(f.read().rsplit(")", 1)[1].split()[19])
+        except (OSError, IndexError, ValueError):
+            continue
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]  # Proton games have Windows paths
+        if name:
+            found.append((started, int(pid), name, path))
+    return [(name, path) for _started, _pid, name, path in sorted(found, reverse=True)]
+
+
+def match_running(manager: "ProfileManager", programs: List[Tuple[str, str]]) -> Optional[str]:
+    """The most recently started program that a profile is bound to (lower case)."""
+    return next((name.lower() for name, _path in programs if manager.match_process(name)), None)
+
+
+def guess_game(programs: List[Tuple[str, str]]) -> str:
+    """The newest running Windows game, to suggest when saving a profile."""
+    return next(
+        (
+            name
+            for name, path in programs
+            if name.lower().endswith(".exe") and not path.lower().startswith("c:\\windows")
+        ),
+        "",
+    )
 
 
 class ProfileManager:
@@ -53,6 +95,7 @@ class ProfileManager:
         text_color: str,
         glossary_pack: str = "none",
         process_name: str = "",
+        narration: Optional[dict] = None,
     ) -> None:
         clean_name = (name or "").strip() or self.DEFAULT_PROFILE_NAME
         self.profiles[clean_name] = {
@@ -62,6 +105,7 @@ class ProfileManager:
             "text_color": text_color,
             "glossary_pack": glossary_pack,
             "process_name": (process_name or "").strip().lower(),
+            **(narration or {}),
         }
 
     def get_profile(self, name: str) -> Optional[dict]:

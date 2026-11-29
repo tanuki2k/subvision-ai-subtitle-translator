@@ -27,6 +27,8 @@
 > ```
 > Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**.
 >
+> **Profiles** save the reading area and settings, including Narrate, the voice and Chat log mode. Save one while your game is running, keep the suggested program name, and turn on **Switch profile when its game starts**. On Linux it switches when that program starts, not when you change windows.
+>
 > **Limits**
 > - Tried only on KDE Plasma (Wayland). Windows, macOS, the packaged installers and Live Audio mode are untested with these changes.
 > - Shortcuts work during games on Windows only. On Linux, the app window must have focus.

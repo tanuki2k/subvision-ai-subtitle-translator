@@ -88,7 +88,13 @@ from subvision.narrator import (
 )
 from subvision.ocr_engine import SubtitleOCREngine
 from subvision.overlay_ui import ROISelectorOverlay, SubtitleOverlayWindow
-from subvision.profiles import ProfileManager, get_foreground_process_name
+from subvision.profiles import (
+    ProfileManager,
+    get_foreground_process_name,
+    guess_game,
+    match_running,
+    running_programs,
+)
 from subvision.screen_capture import ScreenShareCapture, needs_screen_share
 from subvision.translator import LocalEnTrTranslator, detect_mps_available
 from subvision.ui_widgets import (
@@ -1746,7 +1752,11 @@ class MainWindow(QMainWindow):
 
         extra_toggles = QHBoxLayout()
         extra_toggles.setSpacing(16)
-        self.chk_auto_profile = FlatSwitch(ui("Switch profile based on the active app", "Aktif uygulamaya göre profil değiştir"))
+        self.chk_auto_profile = FlatSwitch(
+            ui("Switch profile when its game starts", "Oyunu başlayınca profili değiştir")
+            if sys.platform.startswith("linux")
+            else ui("Switch profile based on the active app", "Aktif uygulamaya göre profil değiştir")
+        )
         self.chk_auto_profile.setChecked(bool(self.settings.get("auto_switch_profiles", False)))
         self.chk_auto_profile.toggled.connect(self._on_auto_profile_toggled)
         extra_toggles.addWidget(self.chk_auto_profile)
@@ -2871,6 +2881,9 @@ class MainWindow(QMainWindow):
         if not ok or not name.strip():
             return
         default_proc = self._target_window.process_name if self._target_window else ""
+        if not default_proc and sys.platform.startswith("linux"):
+            saved = self.profile_manager.get_profile(name.strip()) or {}
+            default_proc = saved.get("process_name") or guess_game(running_programs())
         proc, _ = QInputDialog.getText(
             self,
             ui("Automatic App Matching (Optional)", "Otomatik Uygulama Eşleştirme (Opsiyonel)"),
@@ -2885,6 +2898,7 @@ class MainWindow(QMainWindow):
             text_color=self._selected_color,
             glossary_pack=str(self.combo_glossary_pack.currentData() or "none"),
             process_name=proc.strip(),
+            narration=self._narration_settings(),
         )
         self._refresh_profile_combo()
         idx = self.combo_profile.findData(name.strip())
@@ -2898,10 +2912,31 @@ class MainWindow(QMainWindow):
             self._refresh_profile_combo()
             self._save_settings()
 
+    def _narration_settings(self) -> dict:
+        settings = {"dialogue_panel": self.chk_dialogue_panel.isChecked()}
+        if self.narrator is not None:  # don't overwrite a choice this computer can't show
+            settings["narrate"] = self.chk_narrate.isChecked()
+            settings["voice"] = self.combo_voice.currentData()
+        return settings
+
+    def _apply_narration_settings(self, cfg: dict) -> None:
+        """Profiles saved without these leave narration as it is."""
+        if "dialogue_panel" in cfg:
+            self.chk_dialogue_panel.setChecked(bool(cfg["dialogue_panel"]))
+        if self.narrator is None:
+            return
+        if cfg.get("voice"):
+            index = self.combo_voice.findData(cfg["voice"])
+            if index >= 0:
+                self.combo_voice.setCurrentIndex(index)
+        if "narrate" in cfg:
+            self.chk_narrate.setChecked(bool(cfg["narrate"]))
+
     def _apply_profile_by_name(self, name: str) -> None:
         cfg = self.profile_manager.get_profile(name)
         if not cfg:
             return
+        self._apply_narration_settings(cfg)
         if isinstance(cfg.get("roi"), dict):
             self.roi = self._validate_roi(cfg["roi"])
             self.overlay.align_to_roi(self.roi)
@@ -2926,16 +2961,28 @@ class MainWindow(QMainWindow):
         name = str(self.combo_profile.currentData() or "")
         if name:
             self._apply_profile_by_name(name)
+            self.lbl_toggle_desc.setText(self._profile_message(name))
+
+    @staticmethod
+    def _profile_message(name: str) -> str:
+        shown = ui("Default", "Varsayılan") if name == ProfileManager.DEFAULT_PROFILE_NAME else name
+        return ui(f"Profile: {shown}", f"Profil: {shown}")
 
     def _on_auto_profile_toggled(self, checked: bool) -> None:
         if checked:
+            self._last_auto_proc = ""  # apply a game that is already running
             self._auto_profile_timer.start()
         else:
             self._auto_profile_timer.stop()
         self._save_settings()
 
     def _check_foreground_profile(self) -> None:
-        proc = get_foreground_process_name()
+        if sys.platform.startswith("linux"):
+            proc = match_running(self.profile_manager, running_programs())
+            if not proc:
+                self._last_auto_proc = ""  # so the next start of the game switches again
+        else:
+            proc = get_foreground_process_name()
         if not proc or proc == self._last_auto_proc:
             return
         self._last_auto_proc = proc
@@ -2944,6 +2991,8 @@ class MainWindow(QMainWindow):
             idx = self.combo_profile.findData(matched)
             if idx >= 0:
                 self.combo_profile.setCurrentIndex(idx)
+                if self.tray_icon is not None:  # the game has focus, so tell the desktop
+                    self.tray_icon.showMessage("SubVision AI", self._profile_message(matched))
 
     def _on_hotkeys_changed(self) -> None:
         for hk_key, cb in self._hk_combos.items():

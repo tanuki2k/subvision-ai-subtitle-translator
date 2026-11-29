@@ -18,6 +18,16 @@ _CHECK = re.compile(r"\bDC ?\d+\s*:", re.IGNORECASE)  # "WISDOM DC 11: SUCCESS",
 _NUMBER = re.compile(r"^(\d{1,2})\s*[.)]\s*(.*)$")
 _BUTTONS = {"CONTINUE"}
 
+# Spoken by the voice preview buttons; None is dialogue and descriptions.
+PREVIEW_LINES = {
+    None: "The pale man sits hunched over a stack of forms. He smiles at you.",
+    "names": "Visken, Local Mortician.",
+    "checks": "Wisdom, difficulty 14: success. Yet his eyes say something else.",
+    "buttons": "Continue.",
+    "choices": '1. "Did you save my life?" 2. "I have a lot of questions."',
+    "reply": "(Look around the room.)",
+}
+
 Row = Tuple[int, int, int, str]  # left, top, height, text
 Entry = Tuple[str, str]  # kind, text
 
@@ -152,8 +162,18 @@ def _spoken_heading(text: str) -> str:
 def panel_speech(
     entries: Sequence[Entry], heard: Sequence[Tuple[str, str]], read: Iterable[str]
 ) -> Tuple[str, List[Tuple[str, str]]]:
+    """panel_segments() as one piece of text."""
+    segments, remember = panel_segments(entries, heard, read)
+    return " ".join(text for _kind, text in segments), remember
+
+
+def panel_segments(
+    entries: Sequence[Entry], heard: Sequence[Tuple[str, str]], read: Iterable[str]
+) -> Tuple[List[Tuple[Optional[str], str]], List[Tuple[str, str]]]:
     """
-    Returns what to say about this read of the panel, and what to remember once it's said.
+    Returns what to say about this read of the panel as (type, text) pieces, and what to
+    remember once it's said. The type is one of READ_OPTIONS, or None for dialogue and
+    descriptions; the description under a check counts as "checks".
     `heard` holds (group, sentence) pairs. A heading is spoken only with a new first sentence
     under it, and a button only alongside something else.
     """
@@ -161,8 +181,8 @@ def panel_speech(
     memory = {
         group: [sentence for g, sentence in heard if g == group] for group in ("text", "reply")
     }
-    parts: List[str] = []
-    buttons: List[str] = []
+    parts: List[Tuple[Optional[str], str]] = []
+    buttons: List[Tuple[Optional[str], str]] = []
     remember: List[Tuple[str, str]] = []
     heading: Optional[Entry] = None
     for kind, text in entries:
@@ -174,8 +194,9 @@ def panel_speech(
             if fresh:
                 option = {"name": "names", "check": "checks"}.get(heading[0]) if heading else None
                 if option in read and fresh[0] == sentences[0]:
-                    parts.append(_spoken_heading(heading[1]))
-                parts.extend(fresh)
+                    parts.append((option, _spoken_heading(heading[1])))
+                voice = "checks" if option == "checks" else None
+                parts.extend((voice, sentence) for sentence in fresh)
                 remember.extend(("text", s) for s in fresh)
             heading = None
         elif kind in ("choice", "reply"):
@@ -188,9 +209,11 @@ def panel_speech(
                 remember.append((group, words))
                 if ("choices" if kind == "choice" else "reply") in read:
                     spoken = f"{numbered.group(1)}. {words}" if numbered else words
-                    parts.append(spoken if spoken.endswith((".", "!", "?", '"', ")")) else spoken + ".")
+                    if not spoken.endswith((".", "!", "?", '"', ")")):
+                        spoken += "."
+                    parts.append(("choices" if kind == "choice" else "reply", spoken))
         elif kind == "button":
-            buttons.append(_spoken_heading(text))
+            buttons.append(("buttons", _spoken_heading(text)))
     if parts and "buttons" in read:
         parts.extend(buttons)
-    return " ".join(parts), remember
+    return parts, remember

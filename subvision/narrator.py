@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Sequence
 
 import numpy as np
 
-from subvision.dialogue import READ_DEFAULT, panel_speech, split_sentences
+from subvision.dialogue import READ_DEFAULT, panel_segments, split_sentences
 from subvision.glossary import extract_speaker_and_body
 from subvision.i18n import ui
 
@@ -28,20 +28,31 @@ log = logging.getLogger(__name__)
 PIPER_FILE = "en_US-lessac-medium.onnx"
 KOKORO_MODEL = "kokoro-v1.0.onnx"
 KOKORO_VOICES = "voices-v1.0.bin"
-# id -> menu label, in order of preference. Kokoro ids start with the accent: a = American, b = British.
+# The English Kokoro voices as (id prefix, accent, voice, names), listed in menu order. The first
+# listed voice that's installed is the default. The prefix starts with the accent: a or b.
+_KOKORO_ENGLISH = (
+    ("bm", "British", "male", "george fable lewis daniel"),
+    ("bf", "British", "female", "emma alice isabella lily"),
+    ("am", "American", "male", "michael adam echo eric fenrir liam onyx puck santa"),
+    ("af", "American", "female", "heart alloy aoede bella jessica kore nicole nova river sarah sky"),
+)
+# id -> menu label
 VOICES = {
-    "bm_george": "George — British (Kokoro)",
-    "am_michael": "Michael — American (Kokoro)",
-    "bf_emma": "Emma — British (Kokoro)",
-    "af_heart": "Heart — American (Kokoro)",
-    "piper_lessac": "Lessac — American (Piper, fastest)",
+    f"{prefix}_{name}": f"{name.title()} — {accent} {voice} (Kokoro)"
+    for prefix, accent, voice, names in _KOKORO_ENGLISH
+    for name in names.split()
 }
+VOICES["piper_lessac"] = "Lessac — American (Piper, fastest)"
 _PLAYERS = ("pw-play", "paplay", "aplay")
 
 
 def voice_label(voice_id: str) -> str:
-    turkish = VOICES[voice_id].replace("British", "İngiliz").replace("American", "Amerikan")
-    return ui(VOICES[voice_id], turkish.replace("fastest", "en hızlı"))
+    turkish = VOICES[voice_id]
+    # "female" before "male", which it contains
+    for english, word in (("British", "İngiliz"), ("American", "Amerikan"), ("female", "kadın"),
+                          ("male", "erkek"), ("fastest", "en hızlı")):
+        turkish = turkish.replace(english, word)
+    return ui(VOICES[voice_id], turkish)
 
 
 def find_player() -> Optional[str]:
@@ -182,11 +193,14 @@ class VoiceEngines:
             language = "en-gb" if voice_id.startswith("b") else "en-us"
             _write_wav(path, *self._kokoro.create(sentence, voice=voice_id, lang=language))
 
-    def speaker(self, voice_id: str) -> Callable[[str], SentenceSpeech]:
-        def speak(text: str) -> SentenceSpeech:
+    def speaker(self, voice_id: str) -> Callable:
+        """speak() takes text, or (voice id or None, text) pieces; None means this voice."""
+
+        def speak(script) -> SentenceSpeech:
+            pieces = [(None, script)] if isinstance(script, str) else script
             return SentenceSpeech(
-                split_sentences(text),
-                lambda sentence, path: self._synthesize(voice_id, sentence, path),
+                [(voice or voice_id, s) for voice, text in pieces for s in split_sentences(text)],
+                lambda item, path: self._synthesize(item[0], item[1], path),
                 lambda path: subprocess.Popen([find_player(), path]),
             )
 
@@ -210,6 +224,8 @@ class Narrator:
         self._proc = None
         self.dialogue_panel = False  # speak only sentences that weren't on screen before
         self.read_kinds = set(READ_DEFAULT)  # what chat log mode reads besides dialogue
+        self.voices: dict = {}  # chat log type -> voice id, where it differs from the narrator
+        self._script: Optional[list] = None
         self._heard: deque = deque(maxlen=80)  # (group, sentence) pairs
         self._to_remember: list = []
         threading.Thread(target=self._run, name="SubVision-Narrator", daemon=True).start()
@@ -218,10 +234,14 @@ class Narrator:
         """`entries` are the sorted lines of a chat panel, used in chat log mode."""
         with self._cond:
             remember = []
+            script = None
             if self.dialogue_panel:
-                body, remember = panel_speech(
+                segments, remember = panel_segments(
                     entries or [("body", subtitle)], self._heard, self.read_kinds
                 )
+                body = " ".join(text for _kind, text in segments)
+                if any(self.voices.get(kind) for kind, _text in segments):
+                    script = [(self.voices.get(kind), text) for kind, text in segments]
             else:
                 _speaker, body = extract_speaker_and_body(subtitle.strip())
             if not body or body == self._last:
@@ -230,6 +250,7 @@ class Narrator:
             self._interrupt()
             self._pending = body
             self._to_remember = remember
+            self._script = script
             self._changed_at = time.monotonic()
             self._cond.notify()
 
@@ -271,6 +292,7 @@ class Narrator:
                 if self.dialogue_panel:
                     # Remembered only now, so a replaced line isn't lost before it's spoken.
                     self._heard.extend(self._to_remember)
+                    text = self._script or text  # pieces with their voices
                 generation = self._generation
             try:
                 proc = self._speak(text)  # slow: synthesis runs without the lock

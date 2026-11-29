@@ -55,7 +55,7 @@ from subvision.context_translator import (
     ContextBackendConfig,
 )
 from subvision.custom_glossary import CustomGlossaryManager
-from subvision.dialogue import READ_DEFAULT, READ_OPTIONS
+from subvision.dialogue import PREVIEW_LINES, READ_DEFAULT, READ_OPTIONS
 from subvision.exporters import (
     HistoryEntry,
     export_history_to_anki_csv,
@@ -130,6 +130,7 @@ from subvision.workers import (
 )
 
 APP_VERSION = "1.6.0"
+DEFAULT_WINDOW_WIDTH = 1080  # the Settings page needs about this much to fit across
 APP_TITLE = f"SubVision AI v{APP_VERSION} — Real-Time Subtitle Studio (EN -> TR)"
 DATA_DIR = get_writable_data_dir()
 CONFIG_PATH = os.path.join(DATA_DIR, "user_settings.json")
@@ -195,7 +196,7 @@ class MainWindow(QMainWindow):
         avail = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
         min_w = min(820, max(720, avail.width() - 40))
         min_h = min(560, max(500, avail.height() - 40))
-        init_w = min(960, max(min_w, avail.width() - 60))
+        init_w = min(DEFAULT_WINDOW_WIDTH, max(min_w, avail.width() - 60))
         init_h = min(636, max(min_h, avail.height() - 60))
         self.setMinimumSize(min_w, min_h)
         self.resize(init_w, init_h)
@@ -210,6 +211,7 @@ class MainWindow(QMainWindow):
         self._narration_problem = None if self._voices else problems[next(iter(VOICES))]
         self._voice = default_voice(self.settings.get("voice"), self._voices)
         self._voice_engines = VoiceEngines(DATA_DIR)
+        self._preview = None  # the voice example being played
         self.narrator: Optional[Narrator] = (
             Narrator(self._voice_engines.speaker(self._voice)) if self._voice else None
         )
@@ -462,6 +464,8 @@ class MainWindow(QMainWindow):
                 "auto_switch_profiles": self.chk_auto_profile.isChecked() if hasattr(self, "chk_auto_profile") else False,
                 "hotkeys": dict(self._hotkeys),
                 "voice": self.combo_voice.currentData() if getattr(self, "_voices", None) and hasattr(self, "combo_voice") else self.settings.get("voice"),
+                "separate_voices": self.chk_separate_voices.isChecked() if hasattr(self, "chk_separate_voices") else bool(self.settings.get("separate_voices", False)),
+                "chat_log_voices": self._chat_voices() if getattr(self, "_voices", None) and hasattr(self, "_chat_voice_combos") else self.settings.get("chat_log_voices"),
                 "chat_log_read": self._chat_read() if hasattr(self, "_chat_read_switches") else self.settings.get("chat_log_read"),
                 "dialogue_panel": self.chk_dialogue_panel.isChecked() if hasattr(self, "chk_dialogue_panel") else bool(self.settings.get("dialogue_panel", False)),
                 "narrate": self.chk_narrate.isChecked() if hasattr(self, "chk_narrate") else bool(self.settings.get("narrate", False)),
@@ -1620,7 +1624,16 @@ class MainWindow(QMainWindow):
             self.combo_voice.setCurrentIndex(self.combo_voice.findData(self._voice))
         self.combo_voice.setEnabled(bool(self._voices))
         self.combo_voice.currentIndexChanged.connect(self._on_voice_changed)
-        narr_lay.addLayout(_make_setting_row(ui("Narrator Voice", "Anlatıcı Sesi"), self.combo_voice))
+        voice_wrap = QWidget()
+        voice_lay = QHBoxLayout(voice_wrap)
+        voice_lay.setContentsMargins(0, 0, 0, 0)
+        voice_lay.setSpacing(6)
+        voice_lay.addWidget(self.combo_voice, stretch=1)
+        self.btn_preview_voice = self._make_preview_button(
+            ui("Preview the narrator voice", "Anlatıcı sesini dinle"), None
+        )
+        voice_lay.addWidget(self.btn_preview_voice)
+        narr_lay.addLayout(_make_setting_row(ui("Narrator Voice", "Anlatıcı Sesi"), voice_wrap))
 
         self.chk_dialogue_panel = FlatSwitch(ui("Chat log mode", "Sohbet günlüğü modu"))
         self.chk_dialogue_panel.setToolTip(
@@ -1638,13 +1651,20 @@ class MainWindow(QMainWindow):
         saved_read = self.settings.get("chat_log_read")
         if not isinstance(saved_read, list):
             saved_read = list(READ_DEFAULT)
+        self.chk_separate_voices = FlatSwitch(
+            ui("Use different voices for different text types", "Farklı metin türleri için farklı sesler kullan")
+        )
+        self.chk_separate_voices.setChecked(bool(self.settings.get("separate_voices", False)))
+        self.chk_separate_voices.setEnabled(self.chk_dialogue_panel.isChecked() and bool(self._voices))
+        narr_lay.addWidget(self.chk_separate_voices)
         lbl_chat_read = QLabel(ui("In chat log mode, also read:", "Sohbet günlüğü modunda şunları da oku:"))
         lbl_chat_read.setStyleSheet("color: #71717A; font-size: 7.8pt; font-weight: 600;")
         narr_lay.addWidget(lbl_chat_read)
         read_grid = QGridLayout()
         read_grid.setContentsMargins(18, 0, 0, 0)
         read_grid.setHorizontalSpacing(24)
-        read_grid.setVerticalSpacing(6)
+        read_grid.setVerticalSpacing(8)
+        read_grid.setColumnStretch(1, 1)
         read_labels = {
             "names": ui("Speaker names", "Konuşmacı adları"),
             "checks": ui("Skill checks and dice results", "Beceri kontrolleri ve zar sonuçları"),
@@ -1659,9 +1679,41 @@ class MainWindow(QMainWindow):
             switch.setEnabled(self.chk_dialogue_panel.isChecked())
             switch.toggled.connect(self._on_chat_read_changed)
             self._chat_read_switches[key] = switch
-            read_grid.addWidget(switch, index // 2, index % 2)
+            read_grid.addWidget(switch, index, 0)
+            read_grid.setRowMinimumHeight(index, 32)  # rows don't move when voice menus appear
         narr_lay.addLayout(read_grid)
         self._apply_chat_read()
+
+        saved_voices = self.settings.get("chat_log_voices")
+        if not isinstance(saved_voices, dict):
+            saved_voices = {}
+        voice_rows = {
+            "names": ui("Voice for speaker names", "Konuşmacı adlarının sesi"),
+            "checks": ui("Voice for skill checks and their text", "Beceri kontrolleri ve metinlerinin sesi"),
+            "buttons": ui("Voice for buttons", "Düğmelerin sesi"),
+            "choices": ui("Voice for player choices", "Oyuncu seçeneklerinin sesi"),
+            "reply": ui("Voice for my selected reply", "Seçtiğim yanıtın sesi"),
+        }
+        self._chat_voice_combos: Dict[str, FlatComboBox] = {}
+        self._chat_preview_buttons: Dict[str, QPushButton] = {}
+        for row, key in enumerate(READ_OPTIONS):
+            combo = FlatComboBox()
+            combo.setAccessibleName(voice_rows[key])
+            combo.setToolTip(voice_rows[key])
+            combo.addItem(ui("Same as narrator", "Anlatıcıyla aynı"), None)
+            for voice in self._voices:
+                combo.addItem(voice_label(voice), voice)
+            combo.setCurrentIndex(max(0, combo.findData(saved_voices.get(key))))
+            combo.setEnabled(self.chk_dialogue_panel.isChecked() and bool(self._voices))
+            combo.currentIndexChanged.connect(self._on_chat_voice_changed)
+            self._chat_voice_combos[key] = combo
+            read_grid.addWidget(combo, row, 1)
+            button = self._make_preview_button(f'{ui("Preview", "Dinle")}: {read_labels[key]}', key)
+            button.setEnabled(combo.isEnabled())
+            self._chat_preview_buttons[key] = button
+            read_grid.addWidget(button, row, 2)
+        self.chk_separate_voices.toggled.connect(self._on_chat_voice_changed)
+        self._apply_chat_voices()
 
         settings_lay.addWidget(narr_card)
 
@@ -2948,6 +3000,8 @@ class MainWindow(QMainWindow):
     def _narration_settings(self) -> dict:
         settings = {"dialogue_panel": self.chk_dialogue_panel.isChecked(), "chat_log_read": self._chat_read()}
         if self.narrator is not None:  # don't overwrite a choice this computer can't show
+            settings["chat_log_voices"] = self._chat_voices()
+            settings["separate_voices"] = self.chk_separate_voices.isChecked()
             settings["narrate"] = self.chk_narrate.isChecked()
             settings["voice"] = self.combo_voice.currentData()
         return settings
@@ -2961,6 +3015,11 @@ class MainWindow(QMainWindow):
                 switch.setChecked(key in cfg["chat_log_read"])
         if self.narrator is None:
             return
+        if "separate_voices" in cfg:
+            self.chk_separate_voices.setChecked(bool(cfg["separate_voices"]))
+        if isinstance(cfg.get("chat_log_voices"), dict):
+            for key, combo in self._chat_voice_combos.items():
+                combo.setCurrentIndex(max(0, combo.findData(cfg["chat_log_voices"].get(key))))
         if cfg.get("voice"):
             index = self.combo_voice.findData(cfg["voice"])
             if index >= 0:
@@ -3210,6 +3269,7 @@ class MainWindow(QMainWindow):
 
     def stop_translation(self, reset_ui: bool = True) -> None:
         """Stops any active OCR or Live Audio translation worker safely."""
+        self._stop_preview()
         if self.narrator is not None:
             self.narrator.stop()
         if self.worker is not None:
@@ -3325,6 +3385,7 @@ class MainWindow(QMainWindow):
         # Not in audio mode: the narrator's voice would be captured and read again.
         if self.chk_narrate.isChecked() and self.audio_worker is None:
             self.overlay.set_subtitle("")
+            self._stop_preview()
             self.narrator.say(en_text, (layout or {}).get("entries"))
         else:
             self.overlay.set_subtitle(
@@ -3455,7 +3516,56 @@ class MainWindow(QMainWindow):
         self._apply_chat_read()
         self._save_settings()
 
+    def _make_preview_button(self, description: str, kind: Optional[str]) -> QPushButton:
+        button = QPushButton(ui("▶ Preview", "▶ Dinle"))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(30)
+        button.setAccessibleName(description)
+        button.setToolTip(description)
+        button.setEnabled(bool(self._voices))
+        button.clicked.connect(lambda _checked=False: self._preview_voice(kind))
+        return button
+
+    def _preview_voice(self, kind: Optional[str]) -> None:
+        """Plays an example of this text type in the voice it would be read with."""
+        if self.narrator is None:
+            return
+        voice = self._chat_voice_combos[kind].currentData() if kind else None
+        self._stop_preview()
+        self.narrator.stop()  # never two voices at once
+        self._preview = self._voice_engines.speaker(voice or self._voice)(PREVIEW_LINES[kind])
+
+    def _stop_preview(self) -> None:
+        if self._preview is not None:
+            self._preview.kill()
+            self._preview.wait()
+            self._preview = None
+
+    def _chat_voices(self) -> dict:
+        """Only the types given a voice of their own."""
+        return {
+            key: combo.currentData() for key, combo in self._chat_voice_combos.items() if combo.currentData()
+        }
+
+    def _apply_chat_voices(self) -> None:
+        separate = self.chk_separate_voices.isChecked()
+        for key, combo in self._chat_voice_combos.items():
+            combo.setVisible(separate)
+            if key in self._chat_preview_buttons:
+                self._chat_preview_buttons[key].setVisible(separate)
+        if self.narrator is not None:
+            self.narrator.voices = self._chat_voices() if separate else {}
+
+    def _on_chat_voice_changed(self, _value: object = None) -> None:
+        self._apply_chat_voices()
+        self._save_settings()
+
     def _apply_dialogue_panel(self, enabled: bool) -> None:
+        for widgets in ("_chat_voice_combos", "_chat_preview_buttons"):
+            for widget in getattr(self, widgets, {}).values():
+                widget.setEnabled(enabled and bool(self._voices))
+        if hasattr(self, "chk_separate_voices"):
+            self.chk_separate_voices.setEnabled(enabled and bool(self._voices))
         for switch in getattr(self, "_chat_read_switches", {}).values():
             switch.setEnabled(enabled)
         self.ocr_engine.dialogue_panel = enabled

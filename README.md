@@ -3,7 +3,7 @@
 > This is a fork of [SubVision AI by Andaç Başaran](https://github.com/Andacbasaran/subvision-ai-subtitle-translator). The rest of this README is the original project's, and its download links give you the **original app**, without the changes below.
 >
 > **Added here**
-> - **Narration:** reads English subtitles aloud with offline Kokoro or Piper voices.
+> - **Narration:** reads English subtitles aloud with offline voices: all 28 English Kokoro voices, or Piper.
 > - **Chat log mode:** for games that keep older dialogue on screen. It reads only new sentences.
 > - **Wayland screen capture** through the desktop's screen-sharing prompt.
 > - **Fixes** for subtitles missed over a still background, and for the preview box moving on tall selections.
@@ -25,7 +25,7 @@
 >
 > QT_QPA_PLATFORM=xcb .venv/bin/python main.py
 > ```
-> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**, and choose whether it also reads speaker names, skill checks, buttons, player choices and your selected reply. The sorting is made for Esoteric Ebb.
+> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**, and choose whether it also reads speaker names, skill checks, buttons, player choices and your selected reply. One voice reads everything unless you switch on different voices for each of those. The sorting is made for Esoteric Ebb.
 >
 > **Profiles** save the reading area and settings, including Narrate, the voice and Chat log mode. Save one while your game is running, keep the suggested program name, and turn on **Switch profile when its game starts**. On Linux it switches when that program starts, not when you change windows.
 >

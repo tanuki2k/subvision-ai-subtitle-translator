@@ -33,6 +33,7 @@ from subvision.hardware import (
     compute_runtime_tuning,
     detect_hardware_profile,
 )
+from subvision.line_cache import CachedRecognizer
 
 _KERNEL_DARK_NEIGHBOR = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
 _KERNEL_HORIZ_CONNECT = cv2.getStructuringElement(cv2.MORPH_RECT, (14, 2))
@@ -126,6 +127,8 @@ class SubtitleOCREngine:
             "use_cls": False,
             "det_limit_side_len": self.det_limit_side_len,
             "det_limit_type": "max",
+            # One line at a time was faster in testing, and each result stands alone.
+            "rec_batch_num": 1,
             "intra_op_num_threads": self.ocr_intra_threads,
             "inter_op_num_threads": self.ocr_inter_threads,
         }
@@ -137,6 +140,7 @@ class SubtitleOCREngine:
                 use_cls=False,
                 det_limit_side_len=self.det_limit_side_len,
                 det_limit_type="max",
+                rec_batch_num=1,
             )
 
         # ONNX Runtime CRNN motorunu sabit en/boy oranı kovaları (Shape Buckets) için ısıt (Warm-up)
@@ -149,6 +153,7 @@ class SubtitleOCREngine:
                     self.ocr.text_rec([dummy, dummy])
         except Exception:
             pass
+        self.ocr.text_rec = CachedRecognizer(self.ocr.text_rec)  # after warm-up, so it does real work
 
         self.is_initialized = True
 
@@ -162,6 +167,12 @@ class SubtitleOCREngine:
         self.ocr_mode = mode
         self.use_color_mask = mode != "full_ocr"
         self.reset_state()
+
+    def forget_lines(self) -> None:
+        """Drops remembered line results, so the next read does all its work."""
+        clear = getattr(getattr(self.ocr, "text_rec", None), "clear", None)
+        if callable(clear):
+            clear()
 
     def reset_state(self) -> None:
         self._prev_raw_thumb = None

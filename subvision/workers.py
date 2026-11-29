@@ -110,6 +110,7 @@ class BenchmarkWorker(QThread):
         self.ocr_engine.set_mode("fast_mask")
         ocr_times: List[float] = []
         for _ in range(5):
+            self.ocr_engine.forget_lines()
             _, ms = self.ocr_engine.read_image_fast(canvas)
             ocr_times.append(ms)
         self.ocr_engine.set_mode(prev_mode)

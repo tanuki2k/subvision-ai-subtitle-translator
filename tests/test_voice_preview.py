@@ -83,6 +83,33 @@ class TestVoicePreview(unittest.TestCase):
         self.window.btn_preview_voice.click()
         self.window.narrator.stop.assert_called()
 
+    def pick_by_hand(self, combo, voice):
+        """What Qt does when the user chooses from a menu: change, then `activated`."""
+        index = combo.findData(voice)
+        combo.setCurrentIndex(index)
+        combo.activated.emit(index)
+
+    def test_choosing_a_voice_plays_it(self):
+        w = self.window
+        w.chk_separate_voices.setChecked(True)
+        w.chk_skill_voices.setChecked(True)
+        self.pick_by_hand(w.combo_voice, "am_michael")
+        self.assertEqual(self.played[-1][:2], ("am_michael", PREVIEW_LINES[None]))
+        self.pick_by_hand(w._chat_voice_combos["choices"], "bf_emma")
+        self.assertEqual(self.played[-1][:2], ("bf_emma", PREVIEW_LINES["choices"]))
+        self.pick_by_hand(w._skill_voice_combos["wisdom"], "af_heart")
+        self.assertEqual(self.played[-1][0], "af_heart")
+        self.assertTrue(self.played[-1][1].startswith("Wisdom, difficulty"))
+        self.assertEqual(len(self.played), 3)
+
+    def test_changes_made_by_the_app_stay_silent(self):
+        w = self.window
+        w.combo_voice.setCurrentIndex(w.combo_voice.findData("am_michael"))
+        w._apply_narration_settings(
+            {"voice": "bf_emma", "chat_log_voices": {"names": "am_adam"}, "skill_voices": {"strength": "am_onyx"}}
+        )
+        self.assertEqual(self.played, [])
+
     def test_row_buttons_follow_the_voice_menus(self):
         w = self.window
         buttons = w._chat_preview_buttons.values()

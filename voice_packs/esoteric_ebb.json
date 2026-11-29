@@ -1,0 +1,485 @@
+{
+  "name": "Esoteric Ebb",
+  "description": "Draft character and skill voices. Voice and accent choices are suggestions: change them to taste. A character's own \"voice\" and \"speed\" override the rules.",
+  "source": "Character names, races and ages from https://esotericebb.wiki.gg (CC BY-SA 4.0). Gender is inferred from the pronouns on each page and left out where unclear.",
+  "license": "CC BY-SA 4.0",
+  "skills": {
+    "Strength": "am_fenrir",
+    "Dexterity": "af_nova",
+    "Constitution": "bm_lewis",
+    "Intelligence": "bm_daniel",
+    "Wisdom": "bf_isabella",
+    "Charisma": "am_puck"
+  },
+  "rules": [
+    {
+      "when": {
+        "race": "dwarf",
+        "gender": "male"
+      },
+      "voices": [
+        "bm_lewis",
+        "bm_daniel",
+        "am_adam"
+      ],
+      "speed": 0.95
+    },
+    {
+      "when": {
+        "race": "dwarf",
+        "gender": "female"
+      },
+      "voices": [
+        "bf_alice",
+        "bf_isabella"
+      ],
+      "speed": 0.95
+    },
+    {
+      "when": {
+        "race": "elf",
+        "gender": "male"
+      },
+      "voices": [
+        "bm_fable",
+        "bm_daniel"
+      ]
+    },
+    {
+      "when": {
+        "race": "elf",
+        "gender": "female"
+      },
+      "voices": [
+        "bf_isabella",
+        "bf_lily"
+      ]
+    },
+    {
+      "when": {
+        "race": "orc",
+        "gender": "male"
+      },
+      "voices": [
+        "am_onyx",
+        "am_fenrir"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "orc",
+        "gender": "female"
+      },
+      "voices": [
+        "af_kore",
+        "af_alloy"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "troll",
+        "gender": "male"
+      },
+      "voices": [
+        "am_onyx",
+        "am_fenrir"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "troll",
+        "gender": "female"
+      },
+      "voices": [
+        "af_kore",
+        "af_alloy"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "bugbear",
+        "gender": "male"
+      },
+      "voices": [
+        "am_onyx",
+        "am_fenrir"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "bugbear",
+        "gender": "female"
+      },
+      "voices": [
+        "af_kore",
+        "af_alloy"
+      ],
+      "speed": 0.92
+    },
+    {
+      "when": {
+        "race": "goblin",
+        "gender": "male"
+      },
+      "voices": [
+        "am_puck",
+        "am_liam"
+      ],
+      "speed": 1.08
+    },
+    {
+      "when": {
+        "race": "goblin",
+        "gender": "female"
+      },
+      "voices": [
+        "af_sky",
+        "af_jessica"
+      ],
+      "speed": 1.08
+    },
+    {
+      "when": {
+        "race": "kobold",
+        "gender": "male"
+      },
+      "voices": [
+        "am_puck",
+        "am_liam"
+      ],
+      "speed": 1.08
+    },
+    {
+      "when": {
+        "race": "kobold",
+        "gender": "female"
+      },
+      "voices": [
+        "af_sky",
+        "af_jessica"
+      ],
+      "speed": 1.08
+    },
+    {
+      "when": {
+        "race": "demon",
+        "gender": "male"
+      },
+      "voices": [
+        "am_fenrir",
+        "am_echo"
+      ]
+    },
+    {
+      "when": {
+        "race": "demon",
+        "gender": "female"
+      },
+      "voices": [
+        "af_nicole",
+        "af_river"
+      ]
+    },
+    {
+      "when": {
+        "race": "devil",
+        "gender": "male"
+      },
+      "voices": [
+        "am_fenrir",
+        "am_echo"
+      ]
+    },
+    {
+      "when": {
+        "race": "devil",
+        "gender": "female"
+      },
+      "voices": [
+        "af_nicole",
+        "af_river"
+      ]
+    },
+    {
+      "when": {
+        "race": "human",
+        "gender": "male"
+      },
+      "voices": [
+        "bm_fable",
+        "bm_lewis",
+        "bm_daniel",
+        "am_adam",
+        "am_eric",
+        "am_michael",
+        "am_liam",
+        "am_echo"
+      ]
+    },
+    {
+      "when": {
+        "race": "human",
+        "gender": "female"
+      },
+      "voices": [
+        "bf_emma",
+        "bf_alice",
+        "bf_isabella",
+        "bf_lily",
+        "af_heart",
+        "af_bella",
+        "af_sarah",
+        "af_nova"
+      ]
+    },
+    {
+      "when": {
+        "gender": "male"
+      },
+      "voices": [
+        "am_eric",
+        "am_echo",
+        "am_adam",
+        "am_santa",
+        "bm_fable"
+      ]
+    },
+    {
+      "when": {
+        "gender": "female"
+      },
+      "voices": [
+        "af_aoede",
+        "af_bella",
+        "af_sarah",
+        "af_river",
+        "bf_lily"
+      ]
+    }
+  ],
+  "characters": {
+    "Agent Viira": {
+      "race": "Orc, Fellfolk",
+      "gender": "female"
+    },
+    "Akzel Mâddson": {
+      "race": "Under, Dwarf",
+      "gender": "male"
+    },
+    "Alfoz B.E.": {
+      "race": "Dwarf, Exile",
+      "age": "49"
+    },
+    "Ambassador Ivcx Liuvben": {
+      "race": "Celestials"
+    },
+    "Arn, Kiosk Kid": {
+      "race": "Human, Urthfolk",
+      "gender": "male"
+    },
+    "Avikness, Dockworker": {
+      "race": "Dwarf, Exile",
+      "gender": "male"
+    },
+    "Big Leader Gourgalash": {
+      "race": "Troll",
+      "gender": "male",
+      "age": "500s"
+    },
+    "Braxo, \"Pencilwing\"": {
+      "race": "Devil",
+      "gender": "male"
+    },
+    "Brrr": {
+      "race": "Plant"
+    },
+    "Crab": {
+      "race": "Norvikian River Crab, Tornian Crawler",
+      "gender": "male"
+    },
+    "Drummer, The Tea Shop Owner": {
+      "race": "Birdfolk",
+      "gender": "male"
+    },
+    "Ettir, City-Sworn Angel": {
+      "race": "Celestial"
+    },
+    "Ever-Glad, Him In The Pipes": {
+      "race": "Aberration",
+      "gender": "male"
+    },
+    "Frank, Son of Frank": {},
+    "Freydis": {
+      "race": "Human, Urthfolk",
+      "gender": "female"
+    },
+    "Haelon Bondavol": {
+      "race": "Undead"
+    },
+    "Iomestra": {
+      "race": "Toulin'catl"
+    },
+    "Isk-Urum, Cord Puller": {
+      "race": "Toulin'catl",
+      "gender": "male"
+    },
+    "Jehanne, Clanless": {
+      "race": "Halfling, Fordfolk"
+    },
+    "Kraaid, Rage of Askan": {
+      "race": "Crocoliskfolk"
+    },
+    "Kullervo'Lämäläinen": {
+      "race": "Elf, Illym",
+      "gender": "male"
+    },
+    "Lady Chamăr, Mountain Lamb": {
+      "race": "Human, Coastfolk"
+    },
+    "Lady Sageleaf": {
+      "race": "Goblin, Forest",
+      "gender": "female"
+    },
+    "Lisa, Youngish Hag": {
+      "race": "Fey"
+    },
+    "Lord Gorm, Hero of Norvik": {
+      "race": "Human, Urthfolk",
+      "age": "40s"
+    },
+    "Magister Nicholas Darrow": {
+      "race": "Human, Urthfolk",
+      "gender": "male"
+    },
+    "Masked Assassin": {
+      "race": "Human, Urthfolk"
+    },
+    "Meek the Mimic": {
+      "race": "Aberration, 'Mimic'",
+      "gender": "male"
+    },
+    "Meriadoc Moonwatch": {
+      "race": "Human, Reedsfolk",
+      "age": "57"
+    },
+    "Miss Nearly": {
+      "race": "Goblin, Cave",
+      "gender": "female"
+    },
+    "Moongore, HWBT Guardian": {
+      "race": "Bugbear",
+      "gender": "female"
+    },
+    "Nes'Wikkala, 'Nessan' of the Green": {
+      "race": "Elf, Pimeä"
+    },
+    "Olzis, Vault Guardian": {
+      "race": "Monstrosity",
+      "gender": "female"
+    },
+    "One": {
+      "race": "Aberration, Cranium Ant",
+      "gender": "male"
+    },
+    "Oyugüi, Kargameshian Vendor": {
+      "race": "Halfling, Stormblood",
+      "gender": "female"
+    },
+    "Pínja'Athena": {
+      "race": "Elf, Illym"
+    },
+    "Razz, Bow for Hire": {
+      "race": "Goblin, Hill"
+    },
+    "Rixbiter, Local Taverner": {
+      "race": "Demon",
+      "gender": "female"
+    },
+    "Rollo Malach": {
+      "race": "Human, Urthfolk"
+    },
+    "Roper": {
+      "race": "Monster"
+    },
+    "Sch. Snurre Appledent": {
+      "race": "Halfling, Fordfolk",
+      "gender": "male"
+    },
+    "Seagull": {
+      "race": "Seagull"
+    },
+    "Simii & the Boys": {
+      "race": "Dwarf, Exile",
+      "gender": "male",
+      "age": "41"
+    },
+    "Sir Triban": {
+      "gender": "male"
+    },
+    "Smarter Thangu": {
+      "race": "Goblin, Hill"
+    },
+    "Snell": {
+      "race": "Goblin, Forest",
+      "gender": "male",
+      "age": "24"
+    },
+    "Stenbusken": {
+      "race": "Human, Urthfolk",
+      "gender": "male"
+    },
+    "Thalassos, Oppressive Landlord": {
+      "race": "Merfolk",
+      "gender": "male"
+    },
+    "The Cleric": {
+      "race": "Human, Urthfolk",
+      "gender": "male",
+      "age": "27"
+    },
+    "The Cobbler": {
+      "race": "Human, Urthfolk"
+    },
+    "The Duck": {
+      "gender": "male"
+    },
+    "Tinnitul, Hired Smoke Mephit": {
+      "race": "Mephit, Smoke",
+      "gender": "male"
+    },
+    "Toli Tolpare": {
+      "race": "Human, Urthfolk",
+      "gender": "male"
+    },
+    "Visken, Local Mortician": {
+      "race": "Human, Reedsfolk",
+      "gender": "male"
+    },
+    "Xerba B.E.": {
+      "race": "Dwarf, Exile",
+      "gender": "female",
+      "age": "28"
+    },
+    "Youth Azgal Modissa": {
+      "race": "Human, Reedsfolk",
+      "gender": "female",
+      "age": "18"
+    },
+    "Zombie (Visken's Lair)": {
+      "race": "Undead"
+    },
+    "Ôst, Chief of Security": {
+      "race": "Kobold",
+      "gender": "male"
+    },
+    "Ûrth-Nisse": {
+      "race": "Human, Urthfolk",
+      "gender": "male"
+    }
+  }
+}

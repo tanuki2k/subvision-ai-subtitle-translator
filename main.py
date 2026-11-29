@@ -55,7 +55,7 @@ from subvision.context_translator import (
     ContextBackendConfig,
 )
 from subvision.custom_glossary import CustomGlossaryManager
-from subvision.dialogue import PREVIEW_LINES, READ_DEFAULT, READ_OPTIONS
+from subvision.dialogue import PREVIEW_LINES, READ_DEFAULT, READ_OPTIONS, SKILLS
 from subvision.exporters import (
     HistoryEntry,
     export_history_to_anki_csv,
@@ -116,6 +116,7 @@ from subvision.updater import (
     is_trusted_update_url,
 )
 from subvision.vocab_learner import VocabNotebook, extract_study_words
+from subvision.voice_packs import VoicePackManager
 from subvision.window_tracker import (
     TargetWindowSpec,
     list_visible_windows,
@@ -212,6 +213,8 @@ class MainWindow(QMainWindow):
         self._voice = default_voice(self.settings.get("voice"), self._voices)
         self._voice_engines = VoiceEngines(DATA_DIR)
         self._preview = None  # the voice example being played
+        self.voice_packs = VoicePackManager()
+        self._unvoiced: set = set()  # speakers already reported as missing from the pack
         self.narrator: Optional[Narrator] = (
             Narrator(self._voice_engines.speaker(self._voice)) if self._voice else None
         )
@@ -464,6 +467,9 @@ class MainWindow(QMainWindow):
                 "auto_switch_profiles": self.chk_auto_profile.isChecked() if hasattr(self, "chk_auto_profile") else False,
                 "hotkeys": dict(self._hotkeys),
                 "voice": self.combo_voice.currentData() if getattr(self, "_voices", None) and hasattr(self, "combo_voice") else self.settings.get("voice"),
+                "voice_pack": self.combo_voice_pack.currentData() if hasattr(self, "combo_voice_pack") else self.settings.get("voice_pack", "off"),
+                "skill_voices_on": self.chk_skill_voices.isChecked() if hasattr(self, "chk_skill_voices") else bool(self.settings.get("skill_voices_on", False)),
+                "skill_voices": self._skill_voices() if getattr(self, "_voices", None) and hasattr(self, "_skill_voice_combos") else self.settings.get("skill_voices"),
                 "separate_voices": self.chk_separate_voices.isChecked() if hasattr(self, "chk_separate_voices") else bool(self.settings.get("separate_voices", False)),
                 "chat_log_voices": self._chat_voices() if getattr(self, "_voices", None) and hasattr(self, "_chat_voice_combos") else self.settings.get("chat_log_voices"),
                 "chat_log_read": self._chat_read() if hasattr(self, "_chat_read_switches") else self.settings.get("chat_log_read"),
@@ -1624,6 +1630,8 @@ class MainWindow(QMainWindow):
             self.combo_voice.setCurrentIndex(self.combo_voice.findData(self._voice))
         self.combo_voice.setEnabled(bool(self._voices))
         self.combo_voice.currentIndexChanged.connect(self._on_voice_changed)
+        # `activated` is the user's own choice, so profiles and startup stay silent.
+        self.combo_voice.activated.connect(lambda _index: self._preview_voice(None))
         voice_wrap = QWidget()
         voice_lay = QHBoxLayout(voice_wrap)
         voice_lay.setContentsMargins(0, 0, 0, 0)
@@ -1706,12 +1714,14 @@ class MainWindow(QMainWindow):
             combo.setCurrentIndex(max(0, combo.findData(saved_voices.get(key))))
             combo.setEnabled(self.chk_dialogue_panel.isChecked() and bool(self._voices))
             combo.currentIndexChanged.connect(self._on_chat_voice_changed)
+            combo.activated.connect(lambda _index, k=key: self._preview_voice(k))
             self._chat_voice_combos[key] = combo
             read_grid.addWidget(combo, row, 1)
             button = self._make_preview_button(f'{ui("Preview", "Dinle")}: {read_labels[key]}', key)
             button.setEnabled(combo.isEnabled())
             self._chat_preview_buttons[key] = button
             read_grid.addWidget(button, row, 2)
+        self._build_cast_controls(narr_lay, _make_setting_row)
         self.chk_separate_voices.toggled.connect(self._on_chat_voice_changed)
         self._apply_chat_voices()
 
@@ -3002,6 +3012,9 @@ class MainWindow(QMainWindow):
         if self.narrator is not None:  # don't overwrite a choice this computer can't show
             settings["chat_log_voices"] = self._chat_voices()
             settings["separate_voices"] = self.chk_separate_voices.isChecked()
+            settings["voice_pack"] = self.combo_voice_pack.currentData()
+            settings["skill_voices_on"] = self.chk_skill_voices.isChecked()
+            settings["skill_voices"] = self._skill_voices()
             settings["narrate"] = self.chk_narrate.isChecked()
             settings["voice"] = self.combo_voice.currentData()
         return settings
@@ -3015,6 +3028,13 @@ class MainWindow(QMainWindow):
                 switch.setChecked(key in cfg["chat_log_read"])
         if self.narrator is None:
             return
+        if "voice_pack" in cfg:
+            self.combo_voice_pack.setCurrentIndex(max(0, self.combo_voice_pack.findData(cfg["voice_pack"])))
+        if "skill_voices_on" in cfg:
+            self.chk_skill_voices.setChecked(bool(cfg["skill_voices_on"]))
+        if isinstance(cfg.get("skill_voices"), dict):
+            for skill, combo in self._skill_voice_combos.items():
+                combo.setCurrentIndex(max(0, combo.findData(cfg["skill_voices"].get(skill))))
         if "separate_voices" in cfg:
             self.chk_separate_voices.setChecked(bool(cfg["separate_voices"]))
         if isinstance(cfg.get("chat_log_voices"), dict):
@@ -3516,6 +3536,108 @@ class MainWindow(QMainWindow):
         self._apply_chat_read()
         self._save_settings()
 
+    def _build_cast_controls(self, narr_lay: QVBoxLayout, make_setting_row) -> None:
+        """Voices by skill, and by character from a game's voice file."""
+        self.chk_skill_voices = FlatSwitch(ui("Use a voice for each skill", "Her beceri için ayrı ses kullan"))
+        self.chk_skill_voices.setChecked(bool(self.settings.get("skill_voices_on", False)))
+        narr_lay.addWidget(self.chk_skill_voices)
+        saved = self.settings.get("skill_voices")
+        saved = saved if isinstance(saved, dict) else {}
+        skill_names = {
+            "strength": ui("Strength", "Güç"),
+            "dexterity": ui("Dexterity", "Çeviklik"),
+            "constitution": ui("Constitution", "Dayanıklılık"),
+            "intelligence": ui("Intelligence", "Zekâ"),
+            "wisdom": ui("Wisdom", "Bilgelik"),
+            "charisma": ui("Charisma", "Karizma"),
+        }
+        self.skill_voice_rows = QWidget()
+        grid = QGridLayout(self.skill_voice_rows)
+        grid.setContentsMargins(18, 0, 0, 0)
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(8)
+        grid.setColumnMinimumWidth(0, 200)
+        grid.setColumnStretch(1, 1)
+        self._skill_voice_combos: Dict[str, FlatComboBox] = {}
+        self._skill_preview_buttons: Dict[str, QPushButton] = {}
+        for row, skill in enumerate(SKILLS):
+            grid.addWidget(QLabel(skill_names[skill]), row, 0)
+            combo = FlatComboBox()
+            combo.addItem(ui("Voice file, or skill check voice", "Ses dosyası veya beceri kontrolü sesi"), None)
+            for voice in self._voices:
+                combo.addItem(voice_label(voice), voice)
+            combo.setCurrentIndex(max(0, combo.findData(saved.get(skill))))
+            combo.setAccessibleName(skill_names[skill])
+            combo.currentIndexChanged.connect(self._on_cast_changed)
+            combo.activated.connect(lambda _index, s=skill: self._preview_skill(s))
+            self._skill_voice_combos[skill] = combo
+            grid.addWidget(combo, row, 1)
+            description = f'{ui("Preview", "Dinle")}: {skill_names[skill]}'
+            button = self._make_preview_button(description, None)
+            button.clicked.disconnect()
+            button.clicked.connect(lambda _checked=False, s=skill: self._preview_skill(s))
+            self._skill_preview_buttons[skill] = button
+            grid.addWidget(button, row, 2)
+        narr_lay.addWidget(self.skill_voice_rows)
+
+        self.combo_voice_pack = FlatComboBox()
+        self.combo_voice_pack.addItem(ui("Off", "Kapalı"), "off")
+        for pack in self.voice_packs.packs.values():
+            self.combo_voice_pack.addItem(pack.name, pack.pack_id)
+        self.combo_voice_pack.setCurrentIndex(
+            max(0, self.combo_voice_pack.findData(self.settings.get("voice_pack", "off")))
+        )
+        self.combo_voice_pack.setToolTip(
+            ui(
+                "Gives characters their own voice for quoted speech, from a game's file in voice_packs.",
+                "voice_packs içindeki oyun dosyasına göre karakterlerin tırnak içindeki sözlerine kendi sesini verir.",
+            )
+        )
+        self.combo_voice_pack.currentIndexChanged.connect(self._on_cast_changed)
+        narr_lay.addLayout(make_setting_row(ui("Character Voices", "Karakter Sesleri"), self.combo_voice_pack))
+        self.chk_skill_voices.toggled.connect(self._on_cast_changed)
+        self._update_cast_controls()
+        if self.narrator is not None:
+            self.narrator.cast = self._cast_voice
+
+    def _update_cast_controls(self) -> None:
+        chat = self.chk_dialogue_panel.isChecked()
+        usable = chat and bool(self._voices)
+        separate = self.chk_separate_voices.isChecked()
+        self.chk_skill_voices.setVisible(separate)
+        self.chk_skill_voices.setEnabled(usable)
+        self.skill_voice_rows.setVisible(usable and separate and self.chk_skill_voices.isChecked())
+        self.combo_voice_pack.setEnabled(usable)
+
+    def _on_cast_changed(self, _value: object = None) -> None:
+        self._update_cast_controls()
+        self._save_settings()
+
+    def _skill_voices(self) -> dict:
+        return {k: c.currentData() for k, c in self._skill_voice_combos.items() if c.currentData()}
+
+    def _installed(self, voice: Optional[str]) -> Optional[str]:
+        return voice if voice and voice.partition("@")[0] in self._voices else None
+
+    def _cast_voice(self, kind: str) -> Optional[str]:
+        """A character's or skill's own voice; None leaves it to the voice for that type of text."""
+        pack = self.voice_packs.packs.get(self.combo_voice_pack.currentData())
+        group, _, name = kind.partition(":")
+        if group == "say" and pack is not None:
+            voice = pack.character_voice(name)
+            if voice is None and name not in self._unvoiced:
+                self._unvoiced.add(name)  # so it can be added to the voice file
+                print(f"No voice in '{pack.name}' for speaker: {name}", file=sys.stderr)
+            return self._installed(voice)
+        if group == "checks" and name and self.chk_separate_voices.isChecked() and self.chk_skill_voices.isChecked():
+            chosen = self._skill_voices().get(name) or (pack.skills.get(name) if pack else None)
+            return self._installed(chosen)
+        return None
+
+    def _preview_skill(self, skill: str) -> None:
+        voice = self._cast_voice(f"checks:{skill}") or self._chat_voices().get("checks")
+        self._play_preview(voice, f"{skill.title()}, difficulty 12: success. Something catches your attention.")
+
     def _make_preview_button(self, description: str, kind: Optional[str]) -> QPushButton:
         button = QPushButton(ui("▶ Preview", "▶ Dinle"))
         button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3531,9 +3653,14 @@ class MainWindow(QMainWindow):
         if self.narrator is None:
             return
         voice = self._chat_voice_combos[kind].currentData() if kind else None
+        self._play_preview(voice, PREVIEW_LINES[kind])
+
+    def _play_preview(self, voice: Optional[str], text: str) -> None:
+        if self.narrator is None:
+            return
         self._stop_preview()
         self.narrator.stop()  # never two voices at once
-        self._preview = self._voice_engines.speaker(voice or self._voice)(PREVIEW_LINES[kind])
+        self._preview = self._voice_engines.speaker(voice or self._voice)(text)
 
     def _stop_preview(self) -> None:
         if self._preview is not None:
@@ -3555,6 +3682,8 @@ class MainWindow(QMainWindow):
                 self._chat_preview_buttons[key].setVisible(separate)
         if self.narrator is not None:
             self.narrator.voices = self._chat_voices() if separate else {}
+        if hasattr(self, "combo_voice_pack"):
+            self._update_cast_controls()
 
     def _on_chat_voice_changed(self, _value: object = None) -> None:
         self._apply_chat_voices()
@@ -3566,6 +3695,8 @@ class MainWindow(QMainWindow):
                 widget.setEnabled(enabled and bool(self._voices))
         if hasattr(self, "chk_separate_voices"):
             self.chk_separate_voices.setEnabled(enabled and bool(self._voices))
+        if hasattr(self, "combo_voice_pack"):
+            self._update_cast_controls()
         for switch in getattr(self, "_chat_read_switches", {}).values():
             switch.setEnabled(enabled)
         self.ocr_engine.dialogue_panel = enabled

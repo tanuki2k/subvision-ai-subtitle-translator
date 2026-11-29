@@ -38,12 +38,12 @@ class TestSegments(unittest.TestCase):
         segments, _ = panel_segments(PANEL, [], set(READ_OPTIONS))
         self.assertEqual(
             [kind for kind, _text in segments],
-            ["names", None, "checks", "checks", "choices", "reply", "buttons"],
+            ["names", "say:VISKEN,LOCAL MORTICIAN", "checks:wisdom", "checks:wisdom", "choices", "reply", "buttons"],
         )
 
     def test_a_check_description_keeps_the_check_voice_without_its_heading(self):
         segments, _ = panel_segments(PANEL[2:4], [], set())
-        self.assertEqual(segments, [("checks", "His eyes say something else.")])
+        self.assertEqual(segments, [("checks:wisdom", "His eyes say something else.")])
 
 
 class TestNarratorVoices(unittest.TestCase):

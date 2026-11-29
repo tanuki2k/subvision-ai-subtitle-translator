@@ -175,6 +175,7 @@ class VoiceEngines:
 
     def _synthesize(self, voice_id: str, sentence: str, path: str) -> None:
         with self._lock:
+            voice_id, _, speed = voice_id.partition("@")  # "bm_lewis@0.9"
             if voice_id == "piper_lessac":
                 if self._piper is None:
                     from piper import PiperVoice
@@ -191,7 +192,10 @@ class VoiceEngines:
                     os.path.join(self._data_dir, KOKORO_VOICES),
                 )
             language = "en-gb" if voice_id.startswith("b") else "en-us"
-            _write_wav(path, *self._kokoro.create(sentence, voice=voice_id, lang=language))
+            _write_wav(
+                path,
+                *self._kokoro.create(sentence, voice=voice_id, lang=language, speed=float(speed or 1.0)),
+            )
 
     def speaker(self, voice_id: str) -> Callable:
         """speak() takes text, or (voice id or None, text) pieces; None means this voice."""
@@ -226,7 +230,8 @@ class Narrator:
         self.read_kinds = set(READ_DEFAULT)  # what chat log mode reads besides dialogue
         self.voices: dict = {}  # chat log type -> voice id, where it differs from the narrator
         self._script: Optional[list] = None
-        self._heard: deque = deque(maxlen=80)  # (group, sentence) pairs
+        self.cast: Optional[Callable] = None  # type of text -> voice for a character or skill
+        self._heard: deque = deque(maxlen=200)  # (group, sentence) pairs
         self._to_remember: list = []
         threading.Thread(target=self._run, name="SubVision-Narrator", daemon=True).start()
 
@@ -240,8 +245,9 @@ class Narrator:
                     entries or [("body", subtitle)], self._heard, self.read_kinds
                 )
                 body = " ".join(text for _kind, text in segments)
-                if any(self.voices.get(kind) for kind, _text in segments):
-                    script = [(self.voices.get(kind), text) for kind, text in segments]
+                chosen = [(self._voice_for(kind), text) for kind, text in segments]
+                if any(voice for voice, _text in chosen):
+                    script = chosen
             else:
                 _speaker, body = extract_speaker_and_body(subtitle.strip())
             if not body or body == self._last:
@@ -253,6 +259,13 @@ class Narrator:
             self._script = script
             self._changed_at = time.monotonic()
             self._cond.notify()
+
+    def _voice_for(self, kind: Optional[str]) -> Optional[str]:
+        """A character's or skill's own voice, else the one for its type of text."""
+        if kind is None:
+            return None
+        own = self.cast(kind) if self.cast else None
+        return own or self.voices.get(kind.partition(":")[0])
 
     def set_speak(self, speak: Callable) -> None:
         """Switches voice. Anything being spoken is stopped."""

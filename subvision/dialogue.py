@@ -28,6 +28,8 @@ PREVIEW_LINES = {
     "reply": "(Look around the room.)",
 }
 
+SKILLS = ("strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma")
+
 Row = Tuple[int, int, int, str]  # left, top, height, text
 Entry = Tuple[str, str]  # kind, text
 
@@ -159,6 +161,53 @@ def _spoken_heading(text: str) -> str:
     return text if text.endswith((".", "!", "?", '"')) else text + "."
 
 
+def skill_of(heading: str) -> Optional[str]:
+    """The skill named in a check heading such as "WISDOM DC 14: SUCCESS", if any."""
+    check = _CHECK.search(heading)
+    word = sentence_key(heading[: check.start()] if check else heading)
+    if not word:
+        return None
+    ratio, skill = max((SequenceMatcher(None, word, s).ratio(), s) for s in SKILLS)
+    return skill if ratio >= 0.8 else None
+
+
+def _quote_spans(text: str) -> List[Tuple[int, int]]:
+    """
+    Where the quoted words are. A mark opens a quote when a word follows it; one half of a
+    quote can be cut off by scrolling or missed when read.
+    """
+    spans, start = [], None
+    for i, char in enumerate(text):
+        if char != '"':
+            continue
+        opens = (i == 0 or text[i - 1] in " (") and i + 1 < len(text) and text[i + 1] != " "
+        if opens:
+            start = i
+        else:
+            spans.append((start if start is not None else (spans[-1][1] if spans else 0), i + 1))
+            start = None
+    if start is not None:
+        spans.append((start, len(text)))
+    return spans
+
+
+def _split_quoted(text: str, sentences: Sequence[str]) -> List[Tuple[bool, str]]:
+    """Cuts each sentence of `text` into its quoted and unquoted pieces."""
+    spans, pieces, position = _quote_spans(text), [], 0
+    for sentence in sentences:
+        start = text.find(sentence, position)
+        start = position if start < 0 else start
+        end = position = start + len(sentence)
+        cuts = sorted({start, end, *(c for span in spans for c in span if start < c < end)})
+        for a, b in zip(cuts, cuts[1:]):
+            piece = text[a:b].strip()
+            if any(c.isalnum() for c in piece):
+                pieces.append((any(s <= a and b <= e for s, e in spans), piece))
+            elif piece and pieces:
+                pieces[-1] = (pieces[-1][0], pieces[-1][1] + piece)
+    return pieces
+
+
 def panel_speech(
     entries: Sequence[Entry], heard: Sequence[Tuple[str, str]], read: Iterable[str]
 ) -> Tuple[str, List[Tuple[str, str]]]:
@@ -173,7 +222,8 @@ def panel_segments(
     """
     Returns what to say about this read of the panel as (type, text) pieces, and what to
     remember once it's said. The type is one of READ_OPTIONS, or None for dialogue and
-    descriptions; the description under a check counts as "checks".
+    descriptions. The description under a check is "checks", or "checks:wisdom" and so on
+    where the skill is known; quoted words under a name are "say:" and the name.
     `heard` holds (group, sentence) pairs. A heading is spoken only with a new first sentence
     under it, and a button only alongside something else.
     """
@@ -185,19 +235,42 @@ def panel_segments(
     buttons: List[Tuple[Optional[str], str]] = []
     remember: List[Tuple[str, str]] = []
     heading: Optional[Entry] = None
+    # whose words these are: "say:<name>", "checks" or "checks:<skill>"; it lasts until the next heading
+    context: Optional[str] = None
+    # what each sentence heard earlier belonged to, for headings that have scrolled away
+    known = {sentence: group[len("context ") :] for group, sentence in heard if group.startswith("context ")}
     for kind, text in entries:
         if kind in ("name", "check"):
             heading = (kind, text)
+            if kind == "name":
+                context = f"say:{text}"
+            else:
+                skill = skill_of(text)
+                if skill is None and _CHECK.search(text) and not text[: _CHECK.search(text).start()].strip():
+                    # "DC 15: SUCCESS" alone carries on from the skill before it
+                    skill = context.partition(":")[2] if (context or "").startswith("checks:") else None
+                context = f"checks:{skill}" if skill else "checks"
         elif kind == "body":
             sentences = split_sentences(text)
             fresh = new_sentences(text, memory["text"])
+            if context is None:  # its heading has scrolled away
+                context = next(
+                    (known[sentence_key(s)] for s in sentences if sentence_key(s) in known), None
+                )
             if fresh:
                 option = {"name": "names", "check": "checks"}.get(heading[0]) if heading else None
                 if option in read and fresh[0] == sentences[0]:
-                    parts.append((option, _spoken_heading(heading[1])))
-                voice = "checks" if option == "checks" else None
-                parts.extend((voice, sentence) for sentence in fresh)
+                    voice = context if option == "checks" else option  # the skill reads its own heading
+                    parts.append((voice, _spoken_heading(heading[1])))
+                if (context or "").startswith("say:"):
+                    parts.extend(
+                        (context if quoted else None, piece) for quoted, piece in _split_quoted(text, fresh)
+                    )
+                else:
+                    parts.extend((context, sentence) for sentence in fresh)
                 remember.extend(("text", s) for s in fresh)
+                if context:
+                    remember.extend((f"context {context}", sentence_key(s)) for s in fresh)
             heading = None
         elif kind in ("choice", "reply"):
             group = "text" if kind == "choice" else "reply"

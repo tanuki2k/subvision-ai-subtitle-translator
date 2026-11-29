@@ -25,7 +25,7 @@ import mss
 import numpy as np
 from rapidocr_onnxruntime import RapidOCR
 
-from subvision.dialogue import is_heading, sentence_key
+from subvision.dialogue import parse_panel, sentence_key
 from subvision.glossary import clean_ocr_text, is_plausible_subtitle_text
 from subvision.hardware import (
     RuntimeTuning,
@@ -72,6 +72,8 @@ class SubtitleOCREngine:
         self.ocr_mode = ocr_mode if use_color_mask else "full_ocr"
         self.similarity_threshold = similarity_threshold
         self.dialogue_panel = False
+        self._panel_margin: Optional[float] = None  # left edge of the chat panel's headings
+        self._last_entries: list = []
 
         self._prev_raw_thumb: Optional[np.ndarray] = None
         self._prev_thumb: Optional[np.ndarray] = None
@@ -176,6 +178,8 @@ class SubtitleOCREngine:
         self._last_read_boxes = []
         self._last_read_proc_shape = (0, 0)
         self._last_read_layout = None
+        self._panel_margin = None
+        self._last_entries = []
 
     @staticmethod
     def compute_subtitle_binary_mask(bgr_img: np.ndarray) -> Tuple[np.ndarray, float]:
@@ -577,6 +581,7 @@ class SubtitleOCREngine:
         proc_h, proc_w = frame_bgr.shape[:2]
         valid_lines: List[str] = []
         accepted_boxes: List[Tuple[int, int, int, int]] = []
+        line_boxes: List[Tuple[int, int, int, int]] = []
         scores: List[float] = []
         measured_h = 0
         measured_lines = 0
@@ -609,6 +614,7 @@ class SubtitleOCREngine:
                     if accepted_heights:
                         measured_h = sorted(accepted_heights)[len(accepted_heights) // 2]
                         measured_lines = len(accepted_boxes)
+                    line_boxes = list(accepted_boxes)
 
             # Hibrit modda hızlı filtre metin bulamazsa YALNIZCA cooldown + kenar yoğunluğu uygunsa DBNet çalıştır
             if not valid_lines and self.ocr_mode == "hybrid" and allow_hybrid_fallback:
@@ -639,6 +645,7 @@ class SubtitleOCREngine:
                                         box_heights.append(y2 - y1)
                                 except Exception:
                                     pass
+                        line_boxes = raw_db_boxes
                         accepted_boxes = self._group_dbnet_boxes_into_lines(raw_db_boxes)
                         if box_heights:
                             measured_h = sorted(box_heights)[len(box_heights) // 2]
@@ -666,21 +673,21 @@ class SubtitleOCREngine:
                                 box_heights.append(y2 - y1)
                         except Exception:
                             pass
+                line_boxes = raw_db_boxes
                 accepted_boxes = self._group_dbnet_boxes_into_lines(raw_db_boxes)
                 if box_heights:
                     measured_h = sorted(box_heights)[len(box_heights) // 2]
                     measured_lines = max(1, len(accepted_boxes) or len(valid_lines))
 
-        if self.dialogue_panel:
-            if len(accepted_boxes) == len(valid_lines):
-                accepted_boxes = [
-                    box for box, line in zip(accepted_boxes, valid_lines) if not is_heading(line)
-                ]
-            valid_lines = [line for line in valid_lines if not is_heading(line)]
+        if self.dialogue_panel and valid_lines:
+            valid_lines = self._sort_panel_lines(valid_lines, line_boxes)
 
         raw_joined = " ".join(valid_lines)
         cleaned = clean_ocr_text(raw_joined)
         avg_conf = (sum(scores) / len(scores)) if scores else 0.0
+
+        if self.dialogue_panel and cleaned:
+            cleaned = " ".join(valid_lines)  # keep the punctuation that ends the panel
 
         if cleaned and not is_plausible_subtitle_text(cleaned, avg_confidence=avg_conf):
             cleaned = ""
@@ -699,6 +706,16 @@ class SubtitleOCREngine:
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return cleaned, elapsed_ms, avg_conf, measured_h, measured_lines
+
+    def _sort_panel_lines(self, texts: list, boxes: list) -> list:
+        """Chat log mode: keeps every line and notes what kind each one is."""
+        texts = [t.replace("“", '"').replace("”", '"').replace("’", "'") for t in texts]
+        if len(boxes) != len(texts):  # no positions to sort by
+            self._last_entries = [("body", " ".join(texts))]
+            return texts
+        rows = [(b[0], b[1], max(1, b[3] - b[1]), t) for b, t in zip(boxes, texts)]
+        self._last_entries, self._panel_margin = parse_panel(rows, self._panel_margin)
+        return [text for _kind, text in self._last_entries]
 
     def read_image_fast(
         self,
@@ -849,6 +866,9 @@ class SubtitleOCREngine:
             roi=roi,
             safe_roi=safe_roi,
         )
+
+        if self.dialogue_panel and new_layout is not None:
+            new_layout["entries"] = list(self._last_entries)  # travels with the text to the app
 
         if self.is_similar_to_last(cleaned):
             self._pending_borderline_text = ""

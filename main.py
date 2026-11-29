@@ -55,6 +55,7 @@ from subvision.context_translator import (
     ContextBackendConfig,
 )
 from subvision.custom_glossary import CustomGlossaryManager
+from subvision.dialogue import READ_DEFAULT, READ_OPTIONS
 from subvision.exporters import (
     HistoryEntry,
     export_history_to_anki_csv,
@@ -461,6 +462,7 @@ class MainWindow(QMainWindow):
                 "auto_switch_profiles": self.chk_auto_profile.isChecked() if hasattr(self, "chk_auto_profile") else False,
                 "hotkeys": dict(self._hotkeys),
                 "voice": self.combo_voice.currentData() if getattr(self, "_voices", None) and hasattr(self, "combo_voice") else self.settings.get("voice"),
+                "chat_log_read": self._chat_read() if hasattr(self, "_chat_read_switches") else self.settings.get("chat_log_read"),
                 "dialogue_panel": self.chk_dialogue_panel.isChecked() if hasattr(self, "chk_dialogue_panel") else bool(self.settings.get("dialogue_panel", False)),
                 "narrate": self.chk_narrate.isChecked() if hasattr(self, "chk_narrate") else bool(self.settings.get("narrate", False)),
                 "minimize_to_tray": self.chk_minimize_tray.isChecked() if hasattr(self, "chk_minimize_tray") else False,
@@ -1622,13 +1624,44 @@ class MainWindow(QMainWindow):
 
         self.chk_dialogue_panel = FlatSwitch(ui("Chat log mode", "Sohbet günlüğü modu"))
         self.chk_dialogue_panel.setToolTip(
-            ui("For games that keep older dialogue on screen. Narrates only new sentences and skips "
-            "headings and buttons written in capitals. Use with Full Frame reading.", "Eski diyalogları ekranda tutan oyunlar için. Yalnızca yeni cümleleri okur; büyük harfle yazılmış başlıkları ve düğmeleri atlar. Tam Kare Okuma ile kullanın.")
+            ui("For games that keep older dialogue on screen. Narrates only new text; choose below what else "
+               "is read. Made for Esoteric Ebb; use with Full Frame reading.",
+               "Eski diyalogları ekranda tutan oyunlar için. Yalnızca yeni metni okur; başka nelerin "
+               "okunacağını aşağıdan seçin. Esoteric Ebb için hazırlandı; Tam Kare Okuma ile kullanın.")
         )
         self.chk_dialogue_panel.setChecked(bool(self.settings.get("dialogue_panel", False)))
         self._apply_dialogue_panel(self.chk_dialogue_panel.isChecked())
         self.chk_dialogue_panel.toggled.connect(self._on_dialogue_panel_toggled)
         narr_lay.addWidget(self.chk_dialogue_panel)
+
+        # What chat log mode reads besides dialogue and descriptions
+        saved_read = self.settings.get("chat_log_read")
+        if not isinstance(saved_read, list):
+            saved_read = list(READ_DEFAULT)
+        lbl_chat_read = QLabel(ui("In chat log mode, also read:", "Sohbet günlüğü modunda şunları da oku:"))
+        lbl_chat_read.setStyleSheet("color: #71717A; font-size: 7.8pt; font-weight: 600;")
+        narr_lay.addWidget(lbl_chat_read)
+        read_grid = QGridLayout()
+        read_grid.setContentsMargins(18, 0, 0, 0)
+        read_grid.setHorizontalSpacing(24)
+        read_grid.setVerticalSpacing(6)
+        read_labels = {
+            "names": ui("Speaker names", "Konuşmacı adları"),
+            "checks": ui("Skill checks and dice results", "Beceri kontrolleri ve zar sonuçları"),
+            "buttons": ui("Buttons, such as Continue", "Devam gibi düğmeler"),
+            "choices": ui("Player choices", "Oyuncu seçenekleri"),
+            "reply": ui("My selected reply", "Seçtiğim yanıt"),
+        }
+        self._chat_read_switches: Dict[str, FlatSwitch] = {}
+        for index, key in enumerate(READ_OPTIONS):
+            switch = FlatSwitch(read_labels[key])
+            switch.setChecked(key in saved_read)
+            switch.setEnabled(self.chk_dialogue_panel.isChecked())
+            switch.toggled.connect(self._on_chat_read_changed)
+            self._chat_read_switches[key] = switch
+            read_grid.addWidget(switch, index // 2, index % 2)
+        narr_lay.addLayout(read_grid)
+        self._apply_chat_read()
 
         settings_lay.addWidget(narr_card)
 
@@ -2913,7 +2946,7 @@ class MainWindow(QMainWindow):
             self._save_settings()
 
     def _narration_settings(self) -> dict:
-        settings = {"dialogue_panel": self.chk_dialogue_panel.isChecked()}
+        settings = {"dialogue_panel": self.chk_dialogue_panel.isChecked(), "chat_log_read": self._chat_read()}
         if self.narrator is not None:  # don't overwrite a choice this computer can't show
             settings["narrate"] = self.chk_narrate.isChecked()
             settings["voice"] = self.combo_voice.currentData()
@@ -2923,6 +2956,9 @@ class MainWindow(QMainWindow):
         """Profiles saved without these leave narration as it is."""
         if "dialogue_panel" in cfg:
             self.chk_dialogue_panel.setChecked(bool(cfg["dialogue_panel"]))
+        if isinstance(cfg.get("chat_log_read"), list):
+            for key, switch in self._chat_read_switches.items():
+                switch.setChecked(key in cfg["chat_log_read"])
         if self.narrator is None:
             return
         if cfg.get("voice"):
@@ -3289,7 +3325,7 @@ class MainWindow(QMainWindow):
         # Not in audio mode: the narrator's voice would be captured and read again.
         if self.chk_narrate.isChecked() and self.audio_worker is None:
             self.overlay.set_subtitle("")
-            self.narrator.say(en_text)
+            self.narrator.say(en_text, (layout or {}).get("entries"))
         else:
             self.overlay.set_subtitle(
                 tr_text,
@@ -3408,7 +3444,20 @@ class MainWindow(QMainWindow):
             self.narrator.set_speak(self._voice_engines.speaker(voice))
             self._save_settings()
 
+    def _chat_read(self) -> list:
+        return [key for key, switch in self._chat_read_switches.items() if switch.isChecked()]
+
+    def _apply_chat_read(self) -> None:
+        if self.narrator is not None:
+            self.narrator.read_kinds = set(self._chat_read())
+
+    def _on_chat_read_changed(self, _checked: bool = False) -> None:
+        self._apply_chat_read()
+        self._save_settings()
+
     def _apply_dialogue_panel(self, enabled: bool) -> None:
+        for switch in getattr(self, "_chat_read_switches", {}).values():
+            switch.setEnabled(enabled)
         self.ocr_engine.dialogue_panel = enabled
         self.ocr_engine.reset_state()
         if self.narrator is not None:

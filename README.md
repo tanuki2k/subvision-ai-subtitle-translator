@@ -25,7 +25,7 @@
 >
 > QT_QPA_PLATFORM=xcb .venv/bin/python main.py
 > ```
-> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**.
+> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**, and choose whether it also reads speaker names, skill checks, buttons, player choices and your selected reply. The sorting is made for Esoteric Ebb.
 >
 > **Profiles** save the reading area and settings, including Narrate, the voice and Chat log mode. Save one while your game is running, keep the suggested program name, and turn on **Switch profile when its game starts**. On Linux it switches when that program starts, not when you change windows.
 >

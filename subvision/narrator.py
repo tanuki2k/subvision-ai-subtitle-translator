@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Sequence
 
 import numpy as np
 
-from subvision.dialogue import new_sentences, split_sentences
+from subvision.dialogue import READ_DEFAULT, panel_speech, split_sentences
 from subvision.glossary import extract_speaker_and_body
 from subvision.i18n import ui
 
@@ -209,13 +209,19 @@ class Narrator:
         self._last: Optional[str] = None
         self._proc = None
         self.dialogue_panel = False  # speak only sentences that weren't on screen before
-        self._heard: deque = deque(maxlen=60)
+        self.read_kinds = set(READ_DEFAULT)  # what chat log mode reads besides dialogue
+        self._heard: deque = deque(maxlen=80)  # (group, sentence) pairs
+        self._to_remember: list = []
         threading.Thread(target=self._run, name="SubVision-Narrator", daemon=True).start()
 
-    def say(self, subtitle: str) -> None:
+    def say(self, subtitle: str, entries=None) -> None:
+        """`entries` are the sorted lines of a chat panel, used in chat log mode."""
         with self._cond:
+            remember = []
             if self.dialogue_panel:
-                body = " ".join(new_sentences(subtitle, self._heard))
+                body, remember = panel_speech(
+                    entries or [("body", subtitle)], self._heard, self.read_kinds
+                )
             else:
                 _speaker, body = extract_speaker_and_body(subtitle.strip())
             if not body or body == self._last:
@@ -223,6 +229,7 @@ class Narrator:
             self._last = body
             self._interrupt()
             self._pending = body
+            self._to_remember = remember
             self._changed_at = time.monotonic()
             self._cond.notify()
 
@@ -263,7 +270,7 @@ class Narrator:
                 text, self._pending = self._pending, None
                 if self.dialogue_panel:
                     # Remembered only now, so a replaced line isn't lost before it's spoken.
-                    self._heard.extend(new_sentences(text, ()))
+                    self._heard.extend(self._to_remember)
                 generation = self._generation
             try:
                 proc = self._speak(text)  # slow: synthesis runs without the lock

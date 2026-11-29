@@ -51,9 +51,9 @@ def export_history_to_srt(
 
         lines.append(str(idx))
         lines.append(f"{_format_srt_time(start_s)} --> {_format_srt_time(end_s)}")
-        if bilingual and item.en_text:
+        if bilingual and item.en_text and item.tr_text:
             lines.append(item.en_text.strip())
-        lines.append(item.tr_text.strip())
+        lines.append(item.tr_text.strip() or item.en_text.strip())  # narrated lines aren't translated
         lines.append("")
 
     with open(output_path, "w", encoding="utf-8") as f:

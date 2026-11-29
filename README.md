@@ -25,12 +25,12 @@
 >
 > QT_QPA_PLATFORM=xcb .venv/bin/python main.py
 > ```
-> Then, in **Settings**, turn on **Narrate** and pick a voice. Select the subtitle area, click **Start** and, on Wayland, share your **whole primary screen**. For dialogue panels, use **Full Frame** reading with **Chat log mode**.
+> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**.
 >
 > **Limits**
 > - Tried only on KDE Plasma (Wayland). Windows, macOS, the packaged installers and Live Audio mode are untested with these changes.
 > - Shortcuts work during games on Windows only. On Linux, the app window must have focus.
-> - Narration still needs the translation model, because translation runs in the background.
+> - Narration skips translation, but the app still loads the translation model at startup.
 > - With narration off, the translation overlay can cover a tall selection and may be read back by the app.
 > - The Turkish text for the new features was written by AI and hasn't been reviewed by a native speaker.
 

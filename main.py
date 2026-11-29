@@ -195,6 +195,7 @@ class MainWindow(QMainWindow):
 
         self.settings = self._load_settings()
         self.screen_capture: Optional[ScreenShareCapture] = None
+        self._select_region_after_share = False
         self.i18n = LanguageManager(self.settings.get("ui_language", "en"))
         set_ui_language(self.i18n.lang)
         problems = {voice: unavailable_reason(voice, DATA_DIR) for voice in VOICES}
@@ -1598,7 +1599,7 @@ class MainWindow(QMainWindow):
         self.chk_narrate = FlatSwitch(ui("Narrate", "Seslendir"))
         self.chk_narrate.setToolTip(
             self._narration_problem
-            or ui("Reads the original English subtitle aloud and hides the on-screen translation. Screen reading (OCR) mode only.", "Orijinal İngilizce altyazıyı sesli okur ve ekrandaki çeviriyi gizler. Yalnızca ekran okuma (OCR) modunda çalışır.")
+            or ui("Reads the original English subtitle aloud without translating it. Screen reading (OCR) mode only.", "Orijinal İngilizce altyazıyı çevirmeden sesli okur. Yalnızca ekran okuma (OCR) modunda çalışır.")
         )
         self.chk_narrate.setEnabled(self.narrator is not None)
         self.chk_narrate.setChecked(self.narrator is not None and bool(self.settings.get("narrate", False)))
@@ -2153,6 +2154,20 @@ class MainWindow(QMainWindow):
         if self.roi_selector.isVisible():
             return
         if QApplication.activeModalWidget() is not None:
+            return
+
+        # On Wayland, choose what to share first and draw the region afterwards.
+        if self._select_region_after_share:
+            self._release_screen_capture()  # a cancelled prompt may report nothing: ask again
+        capture = self._ensure_screen_capture()
+        if capture is not None and not capture.has_frame:
+            self._select_region_after_share = True
+            self.lbl_toggle_desc.setText(
+                ui(
+                    "Waiting for screen sharing: share your whole screen.",
+                    "Ekran paylaşımı bekleniyor: tüm ekranınızı paylaşın.",
+                )
+            )
             return
 
         is_ocr_active = bool(self.worker is not None and self.worker.running)
@@ -3042,9 +3057,7 @@ class MainWindow(QMainWindow):
             return None
         if self.screen_capture is None:
             capture = ScreenShareCapture(QGuiApplication.primaryScreen(), parent=self)
-            capture.first_frame.connect(
-                lambda: self.lbl_toggle_desc.setText(ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif"))
-            )
+            capture.first_frame.connect(self._on_screen_share_started)
             # Queued, so a failure during start() is handled after the worker exists.
             capture.failed.connect(
                 self._on_screen_capture_failed, Qt.ConnectionType.QueuedConnection
@@ -3053,7 +3066,21 @@ class MainWindow(QMainWindow):
             capture.start()
         return self.screen_capture
 
+    def _on_screen_share_started(self) -> None:
+        if self.worker is not None:
+            self.lbl_toggle_desc.setText(
+                ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif")
+            )
+        else:
+            self.lbl_toggle_desc.setText(
+                ui("Tight Fit · Alt+Tab Protection", "Sıkı Hizalama · Alt+Tab Korumalı")
+            )
+        if self._select_region_after_share:
+            self._select_region_after_share = False
+            self.open_roi_selector()
+
     def _release_screen_capture(self) -> None:
+        self._select_region_after_share = False
         if self.screen_capture is not None:
             self.screen_capture.stop()
             self.screen_capture.deleteLater()
@@ -3151,6 +3178,7 @@ class MainWindow(QMainWindow):
                     capture=self._ensure_screen_capture(),
                     parent=self,
                 )
+                self.worker.skip_translation = self.chk_narrate.isChecked()
                 self.worker.subtitle_updated.connect(self._on_subtitle_updated)
                 self.worker.subtitle_cleared.connect(self._on_subtitle_cleared)
                 self.worker.target_focus_changed.connect(self._on_target_focus_changed)
@@ -3196,8 +3224,10 @@ class MainWindow(QMainWindow):
                 orig_line_h_px=orig_line_h,
                 layout=layout if isinstance(layout, dict) else None,
             )
-        self.lbl_en_preview.setText(en_text)
-        self.lbl_tr_preview.setText(tr_text)
+        # Narrated lines aren't translated, so the English takes the translation's place.
+        translated = bool(tr_text)
+        self.lbl_en_preview.setText(en_text if translated else "")
+        self.lbl_tr_preview.setText(tr_text or en_text)
 
         total_ms = ocr_ms + tr_ms
         ocr_pct = int(min(100, (ocr_ms / 80.0) * 100)) if ocr_ms > 0 else 8
@@ -3210,14 +3240,22 @@ class MainWindow(QMainWindow):
             sub_text=ui("RapidOCR ONNX · Frame Lock", "RapidOCR ONNX · Kare Kilidi"),
             bar_pct=ocr_pct,
         )
-        self.card_nmt.set_metric(
-            f"{tr_ms:.3f} ms" if is_cached else f"{tr_ms:.1f} ms",
-            sub_text=ui("Cache / Glossary", "Önbellek / Sözlük")
-            if is_cached
-            else f"CTranslate2 {ctype} · {self.translator.cpu_threads} Thread",
-            badge_text="CACHE" if is_cached else ctype,
-            bar_pct=nmt_pct,
-        )
+        if translated:
+            self.card_nmt.set_metric(
+                f"{tr_ms:.3f} ms" if is_cached else f"{tr_ms:.1f} ms",
+                sub_text=ui("Cache / Glossary", "Önbellek / Sözlük")
+                if is_cached
+                else f"CTranslate2 {ctype} · {self.translator.cpu_threads} Thread",
+                badge_text="CACHE" if is_cached else ctype,
+                bar_pct=nmt_pct,
+            )
+        else:
+            self.card_nmt.set_metric(
+                "— ms",
+                sub_text=ui("Skipped while narrating", "Seslendirme sırasında atlanır"),
+                badge_text=ctype,
+                bar_pct=0,
+            )
         self.card_total.set_metric(
             f"{total_ms:.1f} ms",
             sub_text=ui("Below perception threshold (<150 ms)", "Anlık algı eşiği altı (<150 ms)")
@@ -3237,9 +3275,11 @@ class MainWindow(QMainWindow):
         )
         self._history_entries.append(entry)
         tag = ui("CACHE", "ÖNBELLEK") if is_cached else ctype
+        if not translated:
+            tag = ui("NARRATED", "SESLENDİRİLDİ")
         card = self._create_history_card(stamp, total_ms, tag, en_text, tr_text)
         item = QListWidgetItem()
-        item.setData(Qt.ItemDataRole.UserRole, tr_text)
+        item.setData(Qt.ItemDataRole.UserRole, tr_text or en_text)
         item.setData(Qt.ItemDataRole.UserRole + 1, entry)
         vp_w = self.list_history.viewport().width()
         avail_w = (vp_w - 16) if vp_w > 400 else max(520, self.width() - 84)
@@ -3309,6 +3349,8 @@ class MainWindow(QMainWindow):
         self._save_settings()
 
     def _on_narrate_toggled(self, enabled: bool) -> None:
+        if self.worker is not None:
+            self.worker.skip_translation = enabled
         if enabled:
             self.overlay.set_subtitle("")
         elif self.narrator is not None:
@@ -3323,7 +3365,9 @@ class MainWindow(QMainWindow):
         category, sample_en = self._samples[self._sample_idx % len(self._samples)]
         self._sample_idx += 1
         self.lbl_scene_tag.setText(ui(f"Sample Scene · {category}", f"Örnek Sahne · {category}"))
-        tr_text, tr_ms, is_cached = self.translator.translate_with_metrics(sample_en)
+        tr_text, tr_ms, is_cached = "", 0.0, False
+        if not self.chk_narrate.isChecked() or self.audio_worker is not None:
+            tr_text, tr_ms, is_cached = self.translator.translate_with_metrics(sample_en)
         self._on_subtitle_updated(sample_en, tr_text, 19.8, tr_ms, is_cached)
 
     def run_benchmark_suite(self) -> None:

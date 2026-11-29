@@ -243,6 +243,7 @@ class CaptureTranslateWorker(QThread):
         self.ocr_engine = ocr_engine
         self.translator = translator
         self.capture = capture  # None means capture with mss
+        self.skip_translation = False  # True while only the original text is needed
         self.roi = dict(roi)
         self.scan_interval_sec = max(0.025, float(scan_interval_sec))
         self.idle_scan_interval_sec = max(self.scan_interval_sec, float(idle_scan_interval_sec))
@@ -359,8 +360,12 @@ class CaptureTranslateWorker(QThread):
                         idle_streak_sec = 0.0
                         orig_line_h = self.ocr_engine.last_line_height_px
                         layout = self.ocr_engine.last_subtitle_layout
-                        fast_hit = self.translator.try_fast_lookup(en_text)
-                        if fast_hit is not None:
+                        if self.skip_translation:
+                            self._slot.invalidate()
+                            self.subtitle_updated.emit(
+                                en_text, "", ocr_ms, 0.0, False, orig_line_h, layout
+                            )
+                        elif (fast_hit := self.translator.try_fast_lookup(en_text)) is not None:
                             self._slot.invalidate()
                             tr_text, tr_ms, is_cached = fast_hit
                             self.subtitle_updated.emit(

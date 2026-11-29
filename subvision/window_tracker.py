@@ -15,6 +15,8 @@ import sys
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
+from subvision.i18n import ui
+
 # Multi-window apps (browsers, UWP host) where two different windows share one .exe.
 # When a specific HWND is alive, we match by HWND so Alt+Tabbing from a video window
 # to another browser window (e.g. a forum) pauses capture instead of OCR'ing the forum.
@@ -73,7 +75,7 @@ class TargetWindowSpec:
         clean_title = " ".join((self.title or "").split())
         if len(clean_title) > 28:
             clean_title = clean_title[:27].rstrip() + "…"
-        return clean_title or "Hedef"
+        return clean_title or ui("Target", "Hedef")
 
 
 if sys.platform == "win32":

@@ -13,6 +13,7 @@ import numpy as np
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from subvision.hardware import HardwareProfile
+from subvision.i18n import ui
 from subvision.ocr_engine import SubtitleOCREngine
 from subvision.window_tracker import (
     TargetWindowSpec,
@@ -39,9 +40,9 @@ class ModelLoaderThread(QThread):
 
     def run(self) -> None:
         try:
-            self.progress.emit("Yapay zeka görüntü okuma motoru hazırlanıyor...", 10)
+            self.progress.emit(ui("Preparing the AI text recognition engine...", "Yapay zeka görüntü okuma motoru hazırlanıyor..."), 10)
             self.ocr_engine.ensure_initialized()
-            self.progress.emit("Çeviri motoru hazırlanıyor...", 22)
+            self.progress.emit(ui("Preparing the translation engine...", "Çeviri motoru hazırlanıyor..."), 22)
             self.translator.load(
                 progress_callback=lambda msg, pct: self.progress.emit(
                     msg, max(22, int(22 + pct * 0.78))
@@ -236,10 +237,12 @@ class CaptureTranslateWorker(QThread):
         target_filter: Optional[TargetWindowSpec] = None,
         foreground_provider: Callable[[], Optional[WindowInfo]] = get_foreground_window_info,
         parent=None,
+        capture=None,
     ):
         super().__init__(parent)
         self.ocr_engine = ocr_engine
         self.translator = translator
+        self.capture = capture  # None means capture with mss
         self.roi = dict(roi)
         self.scan_interval_sec = max(0.025, float(scan_interval_sec))
         self.idle_scan_interval_sec = max(self.scan_interval_sec, float(idle_scan_interval_sec))
@@ -290,7 +293,7 @@ class CaptureTranslateWorker(QThread):
                         en_text, tr_text, ocr_ms, tr_ms, is_cached, orig_line_h, layout
                     )
             except Exception as exc:
-                self.status_tick.emit(f"Çeviri hatası: {exc}")
+                self.status_tick.emit(ui(f"Translation error: {exc}", f"Çeviri hatası: {exc}"))
 
     def run(self) -> None:
         self.running = True
@@ -307,7 +310,7 @@ class CaptureTranslateWorker(QThread):
         target_active = True
         last_focus_check_ts = 0.0
 
-        with mss.mss() as sct:
+        with self.capture or mss.mss() as sct:
             while self.running:
                 loop_start = time.perf_counter()
                 try:
@@ -368,7 +371,7 @@ class CaptureTranslateWorker(QThread):
                     else:
                         idle_streak_sec += self.scan_interval_sec
                 except Exception as exc:
-                    self.status_tick.emit(f"Yakalama hatası: {exc}")
+                    self.status_tick.emit(ui(f"Capture error: {exc}", f"Yakalama hatası: {exc}"))
 
                 elapsed = time.perf_counter() - loop_start
                 target_interval = (

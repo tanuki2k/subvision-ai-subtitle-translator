@@ -19,6 +19,8 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from subvision.i18n import ui
+
 
 def _downsample_to_16k(arr: np.ndarray, src_rate: int) -> np.ndarray:
     """Anti-aliased boxcar/FIR decimation + linear interpolation to 16 kHz float32."""
@@ -256,17 +258,17 @@ try:
             caps = detect_audio_capabilities()
             if not caps.is_ready:
                 self.error_occurred.emit(
-                    "Canlı ses modu için opsiyonel paketler gerekli: "
-                    "pip install faster-whisper sounddevice"
+                    ui("Live audio mode needs optional packages: pip install faster-whisper sounddevice", "Canlı ses modu için opsiyonel paketler gerekli: "
+                    "pip install faster-whisper sounddevice")
                 )
                 return
 
             try:
-                self.status_message.emit(f"Whisper ({self.transcriber.model_size}) yükleniyor...")
+                self.status_message.emit(ui(f"Loading Whisper ({self.transcriber.model_size})...", f"Whisper ({self.transcriber.model_size}) yükleniyor..."))
                 self.transcriber.load()
-                self.status_message.emit("Canlı ses dinleniyor...")
+                self.status_message.emit(ui("Listening to live audio...", "Canlı ses dinleniyor..."))
             except Exception as exc:
-                self.error_occurred.emit(f"Whisper yükleme hatası: {exc}")
+                self.error_occurred.emit(ui(f"Whisper load error: {exc}", f"Whisper yükleme hatası: {exc}"))
                 return
 
             if sys.platform == "win32" and caps.has_pyaudiowpatch:
@@ -308,7 +310,7 @@ try:
                         if seg is not None and self._running:
                             self._process_segment(seg)
             except Exception as exc:
-                self.error_occurred.emit(f"Ses yakalama hatası: {exc}")
+                self.error_occurred.emit(ui(f"Audio capture error: {exc}", f"Ses yakalama hatası: {exc}"))
 
         def _run_pyaudiowpatch(self) -> None:
             import pyaudiowpatch as pyaudio
@@ -325,7 +327,7 @@ try:
                             break
                 if not default_speakers.get("isLoopbackDevice"):
                     raise RuntimeError(
-                        "Varsayılan ses çıkışı için WASAPI loopback aygıtı bulunamadı."
+                        ui("No WASAPI loopback device found for the default audio output.", "Varsayılan ses çıkışı için WASAPI loopback aygıtı bulunamadı.")
                     )
                 src_rate = int(default_speakers["defaultSampleRate"])
                 channels = max(1, int(default_speakers["maxInputChannels"]))
@@ -349,7 +351,7 @@ try:
                     if seg is not None and self._running:
                         self._process_segment(seg)
             except Exception as exc:
-                self.error_occurred.emit(f"WASAPI loopback hatası: {exc}")
+                self.error_occurred.emit(ui(f"WASAPI loopback error: {exc}", f"WASAPI loopback hatası: {exc}"))
             finally:
                 if stream is not None:
                     stream.stop_stream()

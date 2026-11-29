@@ -170,6 +170,19 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
 }
 
 
+# Text written directly in the code, kept in both languages side by side.
+_ui_language = "en"
+
+
+def set_ui_language(lang: str) -> None:
+    global _ui_language
+    _ui_language = lang if lang in SUPPORTED_LANGUAGES else "en"
+
+
+def ui(english: str, turkish: str) -> str:
+    return turkish if _ui_language == "tr" else english
+
+
 class LanguageManager:
     """Holds the active UI language and resolves localized strings with safe fallback."""
 

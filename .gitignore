@@ -26,3 +26,8 @@ crash.log
 # İşletim Sistemi Geçici Dosyaları
 .DS_Store
 Thumbs.db
+
+# Narration voice files (downloaded separately)
+/*.onnx
+/*.onnx.json
+/voices-v1.0.bin

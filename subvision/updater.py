@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
 from subvision import __repo__, __version__
+from subvision.i18n import ui
 
 GITHUB_LATEST_RELEASE_URL = f"https://api.github.com/repos/{__repo__}/releases/latest"
 
@@ -71,7 +72,7 @@ def is_trusted_update_url(url: str) -> bool:
 def validate_trusted_update_url(url: str) -> str:
     cleaned = (url or "").strip()
     if not is_trusted_update_url(cleaned):
-        raise ValueError(f"Güvenilmeyen güncelleme adresi reddedildi: {cleaned!r}")
+        raise ValueError(ui(f"Rejected untrusted update address: {cleaned!r}", f"Güvenilmeyen güncelleme adresi reddedildi: {cleaned!r}"))
     return cleaned
 
 
@@ -79,7 +80,7 @@ class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         if not is_trusted_update_url(resolved):
-            raise ValueError(f"Güvenilmeyen güncelleme yönlendirmesi reddedildi: {resolved!r}")
+            raise ValueError(ui(f"Rejected untrusted update redirect: {resolved!r}", f"Güvenilmeyen güncelleme yönlendirmesi reddedildi: {resolved!r}"))
         return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
@@ -373,13 +374,13 @@ def download_update_asset(
     Raises RuntimeError on cancellation, untrusted URL, or missing/failed SHA-256 verification.
     """
     if not info.has_direct_installer:
-        raise RuntimeError("Bu platform için doğrudan kurulum paketi bulunamadı.")
+        raise RuntimeError(ui("No direct installer package found for this platform.", "Bu platform için doğrudan kurulum paketi bulunamadı."))
     if not is_trusted_update_url(info.asset_url):
-        raise RuntimeError("Güvenilmeyen güncelleme indirme adresi reddedildi.")
+        raise RuntimeError(ui("Rejected untrusted update download address.", "Güvenilmeyen güncelleme indirme adresi reddedildi."))
     if not info.checksum_url or not is_trusted_update_url(info.checksum_url):
         raise RuntimeError(
-            "Bu sürüm için güvenilir SHA256SUMS doğrulama dosyası bulunamadı; "
-            "güvenlik gereği otomatik kurulum iptal edildi."
+            ui("No trusted SHA256SUMS file found for this release; automatic install was cancelled for safety.", "Bu sürüm için güvenilir SHA256SUMS doğrulama dosyası bulunamadı; "
+            "güvenlik gereği otomatik kurulum iptal edildi.")
         )
 
     os.makedirs(dest_dir, exist_ok=True)
@@ -403,7 +404,7 @@ def download_update_asset(
             with open(part_path, "wb") as out:
                 while True:
                     if cancel_check and cancel_check():
-                        raise RuntimeError("Güncelleme indirmesi iptal edildi.")
+                        raise RuntimeError(ui("Update download cancelled.", "Güncelleme indirmesi iptal edildi."))
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
@@ -413,7 +414,7 @@ def download_update_asset(
                         progress_cb(downloaded, total)
 
         if status_cb:
-            status_cb("SHA-256 bütünlüğü doğrulanıyor...")
+            status_cb(ui("Verifying SHA-256 integrity...", "SHA-256 bütünlüğü doğrulanıyor..."))
         try:
             cs_req = urllib.request.Request(
                 info.checksum_url,
@@ -423,17 +424,17 @@ def download_update_asset(
                 sums_text = cs_resp.read(512 * 1024).decode("utf-8", errors="replace")
         except Exception as exc:
             raise RuntimeError(
-                f"SHA-256 doğrulama dosyası indirilemediği için güncelleme iptal edildi: {exc}"
+                ui(f"Update cancelled because the SHA-256 file couldn't be downloaded: {exc}", f"SHA-256 doğrulama dosyası indirilemediği için güncelleme iptal edildi: {exc}")
             ) from exc
 
         expected = parse_sha256sums(sums_text, safe_name)
         if not expected:
             raise RuntimeError(
-                f"SHA256SUMS dosyasında '{safe_name}' için beklenen özet bulunamadı."
+                ui(f"No expected checksum for '{safe_name}' in SHA256SUMS.", f"SHA256SUMS dosyasında '{safe_name}' için beklenen özet bulunamadı.")
             )
         if not verify_file_sha256(part_path, expected):
             raise RuntimeError(
-                "İndirilen güncelleme dosyasının SHA-256 doğrulaması başarısız oldu."
+                ui("The downloaded update failed SHA-256 verification.", "İndirilen güncelleme dosyasının SHA-256 doğrulaması başarısız oldu.")
             )
 
         os.replace(part_path, final_path)
@@ -465,7 +466,7 @@ def apply_downloaded_update(installer_path: str) -> Tuple[bool, str]:
     Returns `(should_exit_app, user_message)`.
     """
     if not os.path.isfile(installer_path):
-        return (False, f"Güncelleme dosyası bulunamadı: {installer_path}")
+        return (False, ui(f"Update file not found: {installer_path}", f"Güncelleme dosyası bulunamadı: {installer_path}"))
 
     if sys.platform == "win32":
         low = installer_path.lower()
@@ -477,9 +478,9 @@ def apply_downloaded_update(installer_path: str) -> Tuple[bool, str]:
                 subprocess, "CREATE_NEW_PROCESS_GROUP", 0
             )
             subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
-            return (True, "Windows kurulum yardımcısı başlatıldı. Uygulama güncellenip yeniden açılacak.")
+            return (True, ui("Windows setup helper started. The app will update and reopen.", "Windows kurulum yardımcısı başlatıldı. Uygulama güncellenip yeniden açılacak."))
         os.startfile(installer_path)  # type: ignore[attr-defined]
-        return (False, "Güncelleme paketi açıldı.")
+        return (False, ui("Update package extracted.", "Güncelleme paketi açıldı."))
 
     if sys.platform == "darwin":
         app_bundle = _find_running_macos_app_bundle()
@@ -555,17 +556,17 @@ open -n {q_app}
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
             )
-            return (True, "macOS güncellemesi uygulanıyor. Uygulama kapanıp yeni sürümle yeniden açılacak.")
+            return (True, ui("Applying the macOS update. The app will close and reopen with the new version.", "macOS güncellemesi uygulanıyor. Uygulama kapanıp yeni sürümle yeniden açılacak."))
 
         # Geliştirme ortamı veya yazma izni olmayan konum: DMG'yi Finder'da aç
         subprocess.Popen(["open", installer_path], start_new_session=True)
-        return (False, "DMG paketi Finder'da açıldı. Yeni sürümü Applications klasörüne sürükleyebilirsiniz.")
+        return (False, ui("DMG opened in Finder. Drag the new version to the Applications folder.", "DMG paketi Finder'da açıldı. Yeni sürümü Applications klasörüne sürükleyebilirsiniz."))
 
     # Linux vb.
     opener = shutil.which("xdg-open")
     if opener:
         subprocess.Popen([opener, installer_path], start_new_session=True)
-    return (False, f"Güncelleme indirildi: {installer_path}")
+    return (False, ui(f"Update downloaded: {installer_path}", f"Güncelleme indirildi: {installer_path}"))
 
 
 try:

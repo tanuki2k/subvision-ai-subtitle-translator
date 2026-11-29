@@ -31,6 +31,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import QWidget
 
 from subvision.hardware import get_app_base_dir, get_ui_font_family, get_windows_build
+from subvision.i18n import ui
 
 WDA_NONE = 0x00000000
 WDA_EXCLUDEFROMCAPTURE = 0x00000011
@@ -252,7 +253,7 @@ class ROISelectorOverlay(QWidget):
             painter.drawText(
                 title_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                "Altyazı Bölgesini Seçin",
+                ui("Select the Subtitle Region", "Altyazı Bölgesini Seçin"),
             )
 
             painter.setPen(QColor(161, 161, 170))
@@ -260,7 +261,7 @@ class ROISelectorOverlay(QWidget):
             painter.drawText(
                 sub_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                "İngilizce altyazının çıktığı alanı fareyle sürükleyin   ·   İptal: ESC / Sağ Tık",
+                ui("Drag over the area where the English subtitles appear · Cancel: ESC / Right Click", "İngilizce altyazının çıktığı alanı fareyle sürükleyin   ·   İptal: ESC / Sağ Tık"),
             )
 
             if self.start_pos and self.end_pos:
@@ -301,7 +302,7 @@ class ROISelectorOverlay(QWidget):
                 painter.drawLine(x2, y2, x2, y2 - cl)
 
                 # Boyut ve Onay Rozeti
-                dim_text = f"{sel_rect.width()} × {sel_rect.height()} px  ·  Bırakın"
+                dim_text = ui(f"{sel_rect.width()} × {sel_rect.height()} px · Release", f"{sel_rect.width()} × {sel_rect.height()} px  ·  Bırakın")
                 badge_w = 196
                 badge_h = 24
                 badge_x = max(12, min(sel_rect.left(), self.width() - badge_w - 12))
@@ -1004,8 +1005,11 @@ class SubtitleOverlayWindow(QWidget):
             above_y = y - box_h - 6
             if above_y >= sg.top():
                 target_y = above_y
+            elif y + h + 6 + box_h <= sg.bottom():
+                target_y = y + h + 6
             else:
-                target_y = min(sg.bottom() - box_h, y + h + 6)
+                # No room above or below (a tall region): stay on the selection itself.
+                target_y, box_h = y, h
             self._canvas_rect = QRect(int(c_left), int(target_y), int(c_w), int(box_h))
             self._local_roi_rect = QRect(
                 int(x - self._canvas_rect.left()),

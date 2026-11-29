@@ -26,7 +26,7 @@ def get_foreground_process_name() -> Optional[str]:
 class ProfileManager:
     """Manages named per-game/per-app ROI & appearance profiles inside user settings."""
 
-    DEFAULT_PROFILE_NAME = "Varsayılan"
+    DEFAULT_PROFILE_NAME = "Default"
 
     def __init__(self, profiles_dict: Optional[Dict[str, dict]] = None):
         self.profiles: Dict[str, dict] = {}
@@ -34,6 +34,9 @@ class ProfileManager:
             for name, cfg in profiles_dict.items():
                 if isinstance(name, str) and name.strip() and isinstance(cfg, dict):
                     self.profiles[name.strip()] = dict(cfg)
+        # The Turkish releases saved the default profile under its Turkish name.
+        if "Varsayılan" in self.profiles:
+            self.profiles.setdefault(self.DEFAULT_PROFILE_NAME, self.profiles.pop("Varsayılan"))
 
     def list_names(self) -> List[str]:
         names = list(self.profiles.keys())

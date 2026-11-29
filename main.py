@@ -76,11 +76,20 @@ from subvision.hardware import (
     get_ui_font_family,
     get_writable_data_dir,
 )
-from subvision.i18n import LanguageManager
+from subvision.i18n import LanguageManager, set_ui_language, ui
 from subvision.language_packs import DEFAULT_LANG_PAIR, LanguagePackManager
+from subvision.narrator import (
+    VOICES,
+    Narrator,
+    VoiceEngines,
+    default_voice,
+    unavailable_reason,
+    voice_label,
+)
 from subvision.ocr_engine import SubtitleOCREngine
 from subvision.overlay_ui import ROISelectorOverlay, SubtitleOverlayWindow
 from subvision.profiles import ProfileManager, get_foreground_process_name
+from subvision.screen_capture import ScreenShareCapture, needs_screen_share
 from subvision.translator import LocalEnTrTranslator, detect_mps_available
 from subvision.ui_widgets import (
     ColorDotSwatch,
@@ -185,7 +194,17 @@ class MainWindow(QMainWindow):
         self.resize(init_w, init_h)
 
         self.settings = self._load_settings()
-        self.i18n = LanguageManager(self.settings.get("ui_language", "tr"))
+        self.screen_capture: Optional[ScreenShareCapture] = None
+        self.i18n = LanguageManager(self.settings.get("ui_language", "en"))
+        set_ui_language(self.i18n.lang)
+        problems = {voice: unavailable_reason(voice, DATA_DIR) for voice in VOICES}
+        self._voices = [voice for voice in VOICES if problems[voice] is None]
+        self._narration_problem = None if self._voices else problems[next(iter(VOICES))]
+        self._voice = default_voice(self.settings.get("voice"), self._voices)
+        self._voice_engines = VoiceEngines(DATA_DIR)
+        self.narrator: Optional[Narrator] = (
+            Narrator(self._voice_engines.speaker(self._voice)) if self._voice else None
+        )
         self.profile_manager = ProfileManager(self.settings.get("profiles"))
         self.custom_glossary = CustomGlossaryManager()
         self.custom_glossary.set_active_pack(str(self.settings.get("glossary_pack", "none")))
@@ -268,27 +287,27 @@ class MainWindow(QMainWindow):
         self._sample_idx = 0
         self._samples: List[Tuple[str, str]] = [
             (
-                "Dizi / Drama",
+                ui("TV / Drama", "Dizi / Drama"),
                 "Detective: Everything we found in that room points to a much bigger conspiracy.",
             ),
             (
-                "Oyun / RPG",
+                ui("Game / RPG", "Oyun / RPG"),
                 "Arthur: Stay close to me, the woods ahead are crawling with bounty hunters.",
             ),
             (
-                "Bilim Kurgu",
+                ui("Sci-Fi", "Bilim Kurgu"),
                 "Commander: If we cross the event horizon, there's no turning back for any of us.",
             ),
             (
-                "Belgesel",
+                ui("Documentary", "Belgesel"),
                 "For centuries, this ancient civilization remained completely hidden beneath the jungle.",
             ),
             (
-                "Aksiyon",
+                ui("Action", "Aksiyon"),
                 "Hold on tight! I'm gonna take the shortcut through the old tunnel!",
             ),
             (
-                "Gerilim",
+                ui("Thriller", "Gerilim"),
                 "We need to talk before they realize what really happened last night.",
             ),
         ]
@@ -308,7 +327,7 @@ class MainWindow(QMainWindow):
             self._auto_profile_timer.start()
 
         self._start_model_loading()
-        if self.settings.get("check_updates_on_startup", True):
+        if self.settings.get("check_updates_on_startup", False):
             QTimer.singleShot(2500, lambda: self.check_for_updates_async(silent=True))
 
     def _build_context_config_from_settings(self) -> ContextBackendConfig:
@@ -434,6 +453,9 @@ class MainWindow(QMainWindow):
                 "profiles": self.profile_manager.to_dict(),
                 "auto_switch_profiles": self.chk_auto_profile.isChecked() if hasattr(self, "chk_auto_profile") else False,
                 "hotkeys": dict(self._hotkeys),
+                "voice": self.combo_voice.currentData() if getattr(self, "_voices", None) and hasattr(self, "combo_voice") else self.settings.get("voice"),
+                "dialogue_panel": self.chk_dialogue_panel.isChecked() if hasattr(self, "chk_dialogue_panel") else bool(self.settings.get("dialogue_panel", False)),
+                "narrate": self.chk_narrate.isChecked() if hasattr(self, "chk_narrate") else bool(self.settings.get("narrate", False)),
                 "minimize_to_tray": self.chk_minimize_tray.isChecked() if hasattr(self, "chk_minimize_tray") else False,
                 "target_app_process": self._target_window.process_name if self._target_window else "",
                 "target_app_title": self._target_window.title if self._target_window else "",
@@ -722,7 +744,7 @@ class MainWindow(QMainWindow):
         self._status_dot.setStyleSheet("background-color: #F59E0B; border-radius: 3px; border: none;")
         st_top.addWidget(self._status_dot)
 
-        self.lbl_model_status = QLabel("Hazırlanıyor...")
+        self.lbl_model_status = QLabel(ui("Preparing...", "Hazırlanıyor..."))
         self.lbl_model_status.setStyleSheet(
             "color: #FAFAFA; font-size: 8.4pt; font-weight: 600; border: none; background: transparent;"
         )
@@ -763,7 +785,7 @@ class MainWindow(QMainWindow):
         hk_footer.setContentsMargins(0, 0, 0, 0)
         hk_footer.setSpacing(4)
         self._hk_cap_labels: Dict[str, QLabel] = {}
-        for hk_id, hk_name in (("roi", "Alan"), ("toggle", "Başlat"), ("sample", "Test")):
+        for hk_id, hk_name in (("roi", ui("Region", "Alan")), ("toggle", ui("Start", "Başlat")), ("sample", "Test")):
             pair = QHBoxLayout()
             pair.setSpacing(3)
             cap = QLabel(self._hotkeys.get(hk_id, "F7"))
@@ -873,12 +895,12 @@ class MainWindow(QMainWindow):
         cmd_row.addWidget(target_wrap, stretch=1)
 
         # Alan Seç Butonu (Kompakt ROI Boyutu Dahil)
-        self.btn_select_roi = QPushButton(f"  Alan Seç   {self.roi['width']}×{self.roi['height']}")
+        self.btn_select_roi = QPushButton(ui(f" Select Region {self.roi['width']}×{self.roi['height']}", f"  Alan Seç   {self.roi['width']}×{self.roi['height']}"))
         self.btn_select_roi.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_select_roi.setIcon(make_flat_icon("target", "#D4D4D8", 13))
         self.btn_select_roi.setIconSize(QSize(13, 13))
         self.btn_select_roi.setMinimumHeight(38)
-        self.btn_select_roi.setToolTip("Altyazı bölgesini seçin (F7)")
+        self.btn_select_roi.setToolTip(ui("Select the subtitle region (F7)", "Altyazı bölgesini seçin (F7)"))
         self.btn_select_roi.setStyleSheet(
             """
             QPushButton {
@@ -901,7 +923,7 @@ class MainWindow(QMainWindow):
         cmd_row.addWidget(self.btn_select_roi)
 
         # Ana Yüksek Kontrastlı Düz Beyaz Başlat CTA (F8)
-        self.btn_toggle = QPushButton("  Başlat   F8")
+        self.btn_toggle = QPushButton(ui(" Start F8", "  Başlat   F8"))
         self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.setIcon(make_flat_icon("play", "#09090B", 12))
         self.btn_toggle.setIconSize(QSize(12, 12))
@@ -916,7 +938,7 @@ class MainWindow(QMainWindow):
 
         # Geriye dönük uyumluluk gizli/senkron referansları
         self.lbl_roi_badge = QLabel(f"{self.roi['width']} × {self.roi['height']} px")
-        self.lbl_scene_tag = QLabel(f"Otomatik · {self.tuning.scan_fps} FPS")
+        self.lbl_scene_tag = QLabel(ui(f"Auto · {self.tuning.scan_fps} FPS", f"Otomatik · {self.tuning.scan_fps} FPS"))
         self.lbl_target_hint = QLabel("")
 
         # B) CANLI SİNEMA ÖNİZLEME SAHNESİ (Sıkı Hizalamalı Altyazı Pill'i ile)
@@ -928,13 +950,13 @@ class MainWindow(QMainWindow):
 
         live_hdr = QHBoxLayout()
         live_hdr.setSpacing(8)
-        lbl_live_title = QLabel("CANLI ÖNİZLEME")
+        lbl_live_title = QLabel(ui("LIVE PREVIEW", "CANLI ÖNİZLEME"))
         lbl_live_title.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
         live_hdr.addWidget(lbl_live_title)
 
-        self.lbl_toggle_desc = QLabel("Sıkı Hizalama · Alt+Tab Korumalı")
+        self.lbl_toggle_desc = QLabel(ui("Tight Fit · Alt+Tab Protection", "Sıkı Hizalama · Alt+Tab Korumalı"))
         self.lbl_toggle_desc.setStyleSheet(
             "color: #A1A1AA; background-color: #1B1B20; border: none; border-radius: 4px; "
             "padding: 2px 8px; font-size: 7.5pt; font-weight: 500;"
@@ -949,7 +971,7 @@ class MainWindow(QMainWindow):
             "QPushButton:disabled { color: #52525B; border-color: #1E1E24; background-color: #121215; }"
         )
 
-        self.btn_test = QPushButton(" Örnek (F9)")
+        self.btn_test = QPushButton(ui(" Sample (F9)", " Örnek (F9)"))
         self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test.setIcon(make_flat_icon("preview", "#D4D4D8", 12))
         self.btn_test.setIconSize(QSize(12, 12))
@@ -958,7 +980,7 @@ class MainWindow(QMainWindow):
         self.btn_test.clicked.connect(self.run_sample_test)
         live_hdr.addWidget(self.btn_test)
 
-        btn_copy = QPushButton(" Kopyala")
+        btn_copy = QPushButton(ui(" Copy", " Kopyala"))
         btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_copy.setIcon(make_flat_icon("copy", "#A1A1AA", 12))
         btn_copy.setIconSize(QSize(12, 12))
@@ -985,7 +1007,7 @@ class MainWindow(QMainWindow):
         prev_v.addStretch(1)
 
         self.lbl_en_preview = QLabel(
-            "Altyazı bekleniyor — test etmek için Örnek (F9) butonunu kullanabilirsiniz."
+            ui("Waiting for subtitles — press Sample (F9) to test.", "Altyazı bekleniyor — test etmek için Örnek (F9) butonunu kullanabilirsiniz.")
         )
         self.lbl_en_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_en_preview.setWordWrap(True)
@@ -997,7 +1019,7 @@ class MainWindow(QMainWindow):
         pill_lay = QHBoxLayout(self.tight_preview_pill)
         pill_lay.setContentsMargins(16, 8, 16, 8)
         self.lbl_tr_preview = QLabel(
-            "Türkçe çeviri orijinal altyazı boyutunda burada görünür."
+            ui("Translation will appear here at the original subtitle size.", "Türkçe çeviri orijinal altyazı boyutunda burada görünür.")
         )
         self.lbl_tr_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_tr_preview.setWordWrap(True)
@@ -1024,16 +1046,16 @@ class MainWindow(QMainWindow):
         ctrl_r1 = QHBoxLayout()
         ctrl_r1.setSpacing(10)
 
-        lbl_col_title = QLabel("Renk")
+        lbl_col_title = QLabel(ui("Colour", "Renk"))
         lbl_col_title.setStyleSheet("color: #A1A1AA; font-size: 8.4pt; font-weight: 600;")
         ctrl_r1.addWidget(lbl_col_title)
 
         self._color_buttons: Dict[str, ColorDotSwatch] = {}
         color_presets = [
-            ("#F59E0B", "Sinema Amber"),
-            ("#FAFAFA", "Saf Beyaz"),
-            ("#38BDF8", "Buz Turkuaz"),
-            ("#34D399", "Nane Yeşili"),
+            ("#F59E0B", ui("Cinema Amber", "Sinema Amber")),
+            ("#FAFAFA", ui("Pure White", "Saf Beyaz")),
+            ("#38BDF8", ui("Ice Turquoise", "Buz Turkuaz")),
+            ("#34D399", ui("Mint Green", "Nane Yeşili")),
         ]
         for hex_code, label_txt in color_presets:
             dot_btn = ColorDotSwatch(hex_code, tooltip=label_txt)
@@ -1050,14 +1072,14 @@ class MainWindow(QMainWindow):
         pos_row = QHBoxLayout(seg_frame)
         pos_row.setContentsMargins(3, 3, 3, 3)
         pos_row.setSpacing(2)
-        self.btn_mode_cover = QPushButton("Üstünü Kapat")
+        self.btn_mode_cover = QPushButton(ui("Cover", "Üstünü Kapat"))
         self.btn_mode_cover.setCursor(Qt.CursorShape.PointingHandCursor)
         if not self.hw_profile.capture_exclude_supported:
             self.btn_mode_cover.setToolTip(
-                "Bu işletim sistemi sürümünde WDA_EXCLUDEFROMCAPTURE desteklenmediği için "
-                "OCR döngüsünü önlemek adına 'Üstünde' konumu otomatik uygulanır."
+                ui("This operating system version doesn't support WDA_EXCLUDEFROMCAPTURE, so the 'Above' position is used to stop OCR reading its own overlay.", "Bu işletim sistemi sürümünde WDA_EXCLUDEFROMCAPTURE desteklenmediği için "
+                "OCR döngüsünü önlemek adına 'Üstünde' konumu otomatik uygulanır.")
             )
-        self.btn_mode_above = QPushButton("Üstünde")
+        self.btn_mode_above = QPushButton(ui("Above", "Üstünde"))
         self.btn_mode_above.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mode_cover.clicked.connect(lambda: self._select_overlay_mode("cover"))
         self.btn_mode_above.clicked.connect(lambda: self._select_overlay_mode("above"))
@@ -1070,7 +1092,7 @@ class MainWindow(QMainWindow):
         ctrl_r2 = QHBoxLayout()
         ctrl_r2.setSpacing(14)
 
-        self.lbl_font_cap = QLabel("Boyut")
+        self.lbl_font_cap = QLabel(ui("Size", "Boyut"))
         self.lbl_font_cap.setStyleSheet("color: #A1A1AA; font-size: 8.3pt; font-weight: 500;")
         ctrl_r2.addWidget(self.lbl_font_cap)
 
@@ -1087,7 +1109,7 @@ class MainWindow(QMainWindow):
         self.lbl_font_val.setStyleSheet("color: #FAFAFA; font-size: 8.3pt; font-weight: 700;")
         ctrl_r2.addWidget(self.lbl_font_val)
 
-        lbl_alpha_cap = QLabel("Opaklık")
+        lbl_alpha_cap = QLabel(ui("Opacity", "Opaklık"))
         lbl_alpha_cap.setStyleSheet("color: #A1A1AA; font-size: 8.3pt; font-weight: 500;")
         ctrl_r2.addWidget(lbl_alpha_cap)
 
@@ -1099,7 +1121,7 @@ class MainWindow(QMainWindow):
         self.slider_alpha.valueChanged.connect(self._on_appearance_changed)
         ctrl_r2.addWidget(self.slider_alpha, stretch=1)
 
-        self.lbl_alpha_val = QLabel(f"%{int(init_alpha / 255 * 100)}")
+        self.lbl_alpha_val = QLabel(ui(f"{int(init_alpha / 255 * 100)}%", f"%{int(init_alpha / 255 * 100)}"))
         self.lbl_alpha_val.setMinimumWidth(34)
         self.lbl_alpha_val.setStyleSheet("color: #FAFAFA; font-size: 8.3pt; font-weight: 700;")
         ctrl_r2.addWidget(self.lbl_alpha_val)
@@ -1109,7 +1131,7 @@ class MainWindow(QMainWindow):
         self.chk_bilingual.toggled.connect(self._on_appearance_changed)
         ctrl_r2.addWidget(self.chk_bilingual)
 
-        self.chk_autofit = FlatSwitch("Otomatik Sığdır")
+        self.chk_autofit = FlatSwitch(ui("Auto Fit", "Otomatik Sığdır"))
         self.chk_autofit.setChecked(bool(self.settings.get("auto_fit_font", True)))
         self.chk_autofit.toggled.connect(self._on_appearance_changed)
         ctrl_r2.addWidget(self.chk_autofit)
@@ -1131,12 +1153,12 @@ class MainWindow(QMainWindow):
         app_lay.setSpacing(14)
 
         app_hdr = QHBoxLayout()
-        lbl_app_h = QLabel("Görünüm & Dinamik Hizalama")
+        lbl_app_h = QLabel(ui("Appearance & Dynamic Alignment", "Görünüm & Dinamik Hizalama"))
         lbl_app_h.setStyleSheet("color: #FAFAFA; font-size: 13pt; font-weight: 700;")
         app_hdr.addWidget(lbl_app_h)
         app_hdr.addStretch(1)
 
-        self.chk_guide = FlatSwitch("Hizalama çerçevesini göster")
+        self.chk_guide = FlatSwitch(ui("Show alignment frame", "Hizalama çerçevesini göster"))
         self.chk_guide.setChecked(False)
         self.chk_guide.toggled.connect(self.overlay.set_guide_border)
         app_hdr.addWidget(self.chk_guide)
@@ -1149,7 +1171,7 @@ class MainWindow(QMainWindow):
         sim_lay.setContentsMargins(16, 14, 16, 16)
         sim_lay.setSpacing(12)
 
-        sim_lbl = QLabel("ORİJİNAL ALTYAZI ÜZERİNE SIKI HİZALAMA ÖNİZLEMESİ")
+        sim_lbl = QLabel(ui("PREVIEW: TIGHT FIT OVER THE ORIGINAL SUBTITLE", "ORİJİNAL ALTYAZI ÜZERİNE SIKI HİZALAMA ÖNİZLEMESİ"))
         sim_lbl.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
@@ -1191,14 +1213,14 @@ class MainWindow(QMainWindow):
             return box, pill
 
         sim_short_box, self._sim_short_pill = _make_sim_box(
-            "1. Kısa Replik · Sıfır Ekstra Alan",
-            "Bekle!",
-            "Orijinal 'Wait!' kelimesi algılandığında yalnızca kelimenin kendi genişliği boyanır; geri kalan alan şeffaf kalır.",
+            ui("1. Short Line · No Extra Space", "1. Kısa Replik · Sıfır Ekstra Alan"),
+            ui("Wait!", "Bekle!"),
+            ui("When the original word 'Wait!' is detected, only the word's own width is painted; the rest stays transparent.", "Orijinal 'Wait!' kelimesi algılandığında yalnızca kelimenin kendi genişliği boyanır; geri kalan alan şeffaf kalır."),
         )
         sim_long_box, self._sim_long_pill = _make_sim_box(
-            "2. Uzun Çeviri · Kontrollü Genişleme",
-            "Bir saniye bekle, sakın hareket etme!",
-            "Türkçe çeviri orijinal cümleden uzadığında orijinali %100 örterek yalnızca gerektiği kadar genişler.",
+            ui("2. Long Translation · Controlled Growth", "2. Uzun Çeviri · Kontrollü Genişleme"),
+            ui("Hold on a second, don't you dare move!", "Bir saniye bekle, sakın hareket etme!"),
+            ui("When the translation is longer than the original, it fully covers the original and grows only as far as needed.", "Türkçe çeviri orijinal cümleden uzadığında orijinali %100 örterek yalnızca gerektiği kadar genişler."),
         )
         sim_row.addWidget(sim_short_box, stretch=1)
         sim_row.addWidget(sim_long_box, stretch=1)
@@ -1211,7 +1233,7 @@ class MainWindow(QMainWindow):
         pr_lay = QVBoxLayout(preset_card)
         pr_lay.setContentsMargins(16, 14, 16, 14)
         pr_lay.setSpacing(10)
-        lbl_pr = QLabel("HIZLI GÖRÜNÜM ÖN AYARLARI")
+        lbl_pr = QLabel(ui("QUICK APPEARANCE PRESETS", "HIZLI GÖRÜNÜM ÖN AYARLARI"))
         lbl_pr.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
@@ -1220,10 +1242,10 @@ class MainWindow(QMainWindow):
         pr_row = QHBoxLayout()
         pr_row.setSpacing(10)
         presets = [
-            ("Sinema Amber", "#F59E0B", 22, 225, False, True),
-            ("Minimal Beyaz", "#FAFAFA", 21, 200, False, True),
-            ("Yüksek Kontrast", "#38BDF8", 24, 245, False, True),
-            ("Çift Dilli (EN+TR)", "#F59E0B", 20, 235, True, True),
+            (ui("Cinema Amber", "Sinema Amber"), "#F59E0B", 22, 225, False, True),
+            (ui("Minimal White", "Minimal Beyaz"), "#FAFAFA", 21, 200, False, True),
+            (ui("High Contrast", "Yüksek Kontrast"), "#38BDF8", 24, 245, False, True),
+            (ui("Bilingual (EN+TR)", "Çift Dilli (EN+TR)"), "#F59E0B", 20, 235, True, True),
         ]
         for pname, pcol, psize, palpha, pbi, pauto in presets:
             pb = QPushButton(f" {pname}")
@@ -1255,7 +1277,7 @@ class MainWindow(QMainWindow):
 
         hist_hdr = QHBoxLayout()
         hist_hdr.setSpacing(8)
-        lbl_hist = QLabel("Diyalog Geçmişi")
+        lbl_hist = QLabel(ui("Dialogue History", "Diyalog Geçmişi"))
         lbl_hist.setStyleSheet("color: #FAFAFA; font-size: 13pt; font-weight: 700;")
         hist_hdr.addWidget(lbl_hist)
         hist_hdr.addStretch(1)
@@ -1280,7 +1302,7 @@ class MainWindow(QMainWindow):
         self.btn_save_vocab.clicked.connect(self._save_selected_history_words)
         hist_hdr.addWidget(self.btn_save_vocab)
 
-        btn_export_srt = QPushButton("SRT Dışa Aktar")
+        btn_export_srt = QPushButton(ui("Export SRT", "SRT Dışa Aktar"))
         btn_export_srt.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_export_srt.setStyleSheet(export_btn_css)
         btn_export_srt.clicked.connect(self._export_history_srt)
@@ -1298,7 +1320,7 @@ class MainWindow(QMainWindow):
         self.btn_export_vocab_tsv.clicked.connect(self._export_vocab_anki_tsv)
         hist_hdr.addWidget(self.btn_export_vocab_tsv)
 
-        btn_clear_hist = QPushButton("Temizle")
+        btn_clear_hist = QPushButton(ui("Clear", "Temizle"))
         btn_clear_hist.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_clear_hist.setStyleSheet(
             """
@@ -1347,7 +1369,7 @@ class MainWindow(QMainWindow):
 
         # Başlık + Donanım Özeti Rozeti
         set_hdr = QHBoxLayout()
-        lbl_set_title = QLabel("Ayarlar & Telemetri")
+        lbl_set_title = QLabel(ui("Settings & Telemetry", "Ayarlar & Telemetri"))
         lbl_set_title.setStyleSheet("color: #FAFAFA; font-size: 13pt; font-weight: 700;")
         set_hdr.addWidget(lbl_set_title)
         set_hdr.addStretch(1)
@@ -1366,15 +1388,15 @@ class MainWindow(QMainWindow):
         kpi_row.setSpacing(10)
 
         self.card_ocr = TelemetryCard(
-            "OCR OKUMA",
+            ui("OCR READ", "OCR OKUMA"),
             "FAST MASK",
             "— ms",
-            f"Kare Kilidi · {self.tuning.ocr_intra_threads}T",
+            ui(f"Frame Lock · {self.tuning.ocr_intra_threads}T", f"Kare Kilidi · {self.tuning.ocr_intra_threads}T"),
             "#FAFAFA",
             18,
         )
         self.card_nmt = TelemetryCard(
-            f"ÇEVİRİ ({self.translator.active_compute_type.upper()})",
+            ui(f"TRANSLATE ({self.translator.active_compute_type.upper()})", f"ÇEVİRİ ({self.translator.active_compute_type.upper()})"),
             f"{self.translator.cpu_threads}T",
             "— ms",
             "Opus-MT EN → TR",
@@ -1382,18 +1404,18 @@ class MainWindow(QMainWindow):
             40,
         )
         self.card_total = TelemetryCard(
-            "TOPLAM",
+            ui("TOTAL", "TOPLAM"),
             "REAL-TIME",
             "— ms",
-            "Hedef < 150 ms",
+            ui("Target < 150 ms", "Hedef < 150 ms"),
             "#22C55E",
             50,
         )
         self.card_stats = TelemetryCard(
-            "OTURUM",
+            ui("SESSION", "OTURUM"),
             f"{self.tuning.scan_fps} FPS",
-            "0 Çeviri",
-            f"ROI {self.roi['width']}×{self.roi['height']} · %0",
+            ui("0 Translations", "0 Çeviri"),
+            ui(f"ROI {self.roi['width']}×{self.roi['height']} · 0%", f"ROI {self.roi['width']}×{self.roi['height']} · %0"),
             "#A1A1AA",
             10,
         )
@@ -1421,26 +1443,26 @@ class MainWindow(QMainWindow):
         eng_lay.setContentsMargins(16, 14, 16, 14)
         eng_lay.setSpacing(10)
 
-        lbl_eng_title = QLabel("ALGILAMA & ÇEVİRİ MOTORU")
+        lbl_eng_title = QLabel(ui("DETECTION & TRANSLATION ENGINE", "ALGILAMA & ÇEVİRİ MOTORU"))
         lbl_eng_title.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
         eng_lay.addWidget(lbl_eng_title)
 
         self.combo_ocr_mode = FlatComboBox()
-        self.combo_ocr_mode.addItem("Kontürlü / Adaptif Maske — Oyun & Dizi (Önerilen)", "fast_mask")
-        self.combo_ocr_mode.addItem("Akıllı Hibrit — Oyun, Dizi & Açık Zemin", "hybrid")
-        self.combo_ocr_mode.addItem("Tam Kare Okuma — Genel Video & Yayın", "full_ocr")
+        self.combo_ocr_mode.addItem(ui("Outline / Adaptive Mask — Games & TV (Recommended)", "Kontürlü / Adaptif Maske — Oyun & Dizi (Önerilen)"), "fast_mask")
+        self.combo_ocr_mode.addItem(ui("Smart Hybrid — Games, TV & Light Backgrounds", "Akıllı Hibrit — Oyun, Dizi & Açık Zemin"), "hybrid")
+        self.combo_ocr_mode.addItem(ui("Full Frame — General Video & Streams", "Tam Kare Okuma — Genel Video & Yayın"), "full_ocr")
         self.combo_ocr_mode.currentIndexChanged.connect(self._on_ocr_mode_changed)
-        eng_lay.addLayout(_make_setting_row("Altyazı Okuma (OCR) Modu", self.combo_ocr_mode))
+        eng_lay.addLayout(_make_setting_row(ui("Subtitle Reading (OCR) Mode", "Altyazı Okuma (OCR) Modu"), self.combo_ocr_mode))
 
         self.combo_perf_profile = FlatComboBox()
-        self.combo_perf_profile.addItem("Otomatik — Bilgisayara Göre En İyi (Önerilen)", PROFILE_AUTO)
-        self.combo_perf_profile.addItem("Eko — Düşük İşlemci Kullanımı (15 FPS)", PROFILE_ECO)
-        self.combo_perf_profile.addItem("Dengeli — Standart Akıcılık (24 FPS)", PROFILE_BALANCED)
-        self.combo_perf_profile.addItem("Performans — Maksimum Akıcılık (30 FPS)", PROFILE_PERFORMANCE)
+        self.combo_perf_profile.addItem(ui("Auto — Best for This Computer (Recommended)", "Otomatik — Bilgisayara Göre En İyi (Önerilen)"), PROFILE_AUTO)
+        self.combo_perf_profile.addItem(ui("Eco — Low CPU Use (15 FPS)", "Eko — Düşük İşlemci Kullanımı (15 FPS)"), PROFILE_ECO)
+        self.combo_perf_profile.addItem(ui("Balanced — Standard Smoothness (24 FPS)", "Dengeli — Standart Akıcılık (24 FPS)"), PROFILE_BALANCED)
+        self.combo_perf_profile.addItem(ui("Performance — Maximum Smoothness (30 FPS)", "Performans — Maksimum Akıcılık (30 FPS)"), PROFILE_PERFORMANCE)
         self.combo_perf_profile.currentIndexChanged.connect(self._on_perf_profile_changed)
-        eng_lay.addLayout(_make_setting_row("İşlemci Hız Profili", self.combo_perf_profile))
+        eng_lay.addLayout(_make_setting_row(ui("CPU Speed Profile", "İşlemci Hız Profili"), self.combo_perf_profile))
 
         self.combo_tr_backend = FlatComboBox()
         self.combo_tr_backend.addItem(self.i18n.t("backend_local"), BACKEND_LOCAL_CT2)
@@ -1454,7 +1476,7 @@ class MainWindow(QMainWindow):
                 self.combo_tr_backend.setCurrentIndex(i)
                 break
         self.combo_tr_backend.currentIndexChanged.connect(self._on_translation_backend_changed)
-        eng_lay.addLayout(_make_setting_row("Çeviri Katmanı", self.combo_tr_backend))
+        eng_lay.addLayout(_make_setting_row(ui("Translation Layer", "Çeviri Katmanı"), self.combo_tr_backend))
 
         # Çeviri Dil Çifti (Multi-Language Pack)
         self.lang_pair_combo = FlatComboBox()
@@ -1546,7 +1568,7 @@ class MainWindow(QMainWindow):
                 break
         self.combo_whisper_model.currentIndexChanged.connect(lambda _: self._save_settings())
         src_row.addWidget(self.combo_whisper_model, stretch=1)
-        eng_lay.addLayout(_make_setting_row("Giriş Kaynağı", src_wrap))
+        eng_lay.addLayout(_make_setting_row(ui("Input Source", "Giriş Kaynağı"), src_wrap))
 
         audio_caps = detect_audio_capabilities()
         lbl_audio_status = QLabel(
@@ -1560,6 +1582,50 @@ class MainWindow(QMainWindow):
 
         settings_lay.addWidget(engine_card)
 
+        # Narration card
+        narr_card = QFrame()
+        narr_card.setObjectName("studioPanel")
+        narr_lay = QVBoxLayout(narr_card)
+        narr_lay.setContentsMargins(16, 14, 16, 14)
+        narr_lay.setSpacing(10)
+
+        lbl_narr_title = QLabel(ui("NARRATION", "SESLENDİRME"))
+        lbl_narr_title.setStyleSheet(
+            "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
+        )
+        narr_lay.addWidget(lbl_narr_title)
+
+        self.chk_narrate = FlatSwitch(ui("Narrate", "Seslendir"))
+        self.chk_narrate.setToolTip(
+            self._narration_problem
+            or ui("Reads the original English subtitle aloud and hides the on-screen translation. Screen reading (OCR) mode only.", "Orijinal İngilizce altyazıyı sesli okur ve ekrandaki çeviriyi gizler. Yalnızca ekran okuma (OCR) modunda çalışır.")
+        )
+        self.chk_narrate.setEnabled(self.narrator is not None)
+        self.chk_narrate.setChecked(self.narrator is not None and bool(self.settings.get("narrate", False)))
+        self.chk_narrate.toggled.connect(self._on_narrate_toggled)
+        narr_lay.addWidget(self.chk_narrate)
+
+        self.combo_voice = FlatComboBox()
+        for voice in self._voices:
+            self.combo_voice.addItem(voice_label(voice), voice)
+        if self._voice:
+            self.combo_voice.setCurrentIndex(self.combo_voice.findData(self._voice))
+        self.combo_voice.setEnabled(bool(self._voices))
+        self.combo_voice.currentIndexChanged.connect(self._on_voice_changed)
+        narr_lay.addLayout(_make_setting_row(ui("Narrator Voice", "Anlatıcı Sesi"), self.combo_voice))
+
+        self.chk_dialogue_panel = FlatSwitch(ui("Chat log mode", "Sohbet günlüğü modu"))
+        self.chk_dialogue_panel.setToolTip(
+            ui("For games that keep older dialogue on screen. Narrates only new sentences and skips "
+            "headings and buttons written in capitals. Use with Full Frame reading.", "Eski diyalogları ekranda tutan oyunlar için. Yalnızca yeni cümleleri okur; büyük harfle yazılmış başlıkları ve düğmeleri atlar. Tam Kare Okuma ile kullanın.")
+        )
+        self.chk_dialogue_panel.setChecked(bool(self.settings.get("dialogue_panel", False)))
+        self._apply_dialogue_panel(self.chk_dialogue_panel.isChecked())
+        self.chk_dialogue_panel.toggled.connect(self._on_dialogue_panel_toggled)
+        narr_lay.addWidget(self.chk_dialogue_panel)
+
+        settings_lay.addWidget(narr_card)
+
         # Kart 2: Profiller, Sözlük, Kısayollar & Araçlar
         prof_card = QFrame()
         prof_card.setObjectName("studioPanel")
@@ -1567,7 +1633,7 @@ class MainWindow(QMainWindow):
         prof_lay.setContentsMargins(16, 14, 16, 14)
         prof_lay.setSpacing(10)
 
-        lbl_prof_title = QLabel("PROFİLLER, SÖZLÜK & ARAÇLAR")
+        lbl_prof_title = QLabel(ui("PROFILES, GLOSSARY & TOOLS", "PROFİLLER, SÖZLÜK & ARAÇLAR"))
         lbl_prof_title.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
@@ -1582,18 +1648,18 @@ class MainWindow(QMainWindow):
         self.combo_profile.currentIndexChanged.connect(self._on_profile_selected)
         prof_row.addWidget(self.combo_profile, stretch=1)
 
-        btn_save_prof = QPushButton("Kaydet")
+        btn_save_prof = QPushButton(ui("Save", "Kaydet"))
         btn_save_prof.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_save_prof.setMinimumHeight(30)
         btn_save_prof.clicked.connect(self._on_save_profile_clicked)
         prof_row.addWidget(btn_save_prof)
 
-        btn_del_prof = QPushButton("Sil")
+        btn_del_prof = QPushButton(ui("Delete", "Sil"))
         btn_del_prof.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_del_prof.setMinimumHeight(30)
         btn_del_prof.clicked.connect(self._on_delete_profile_clicked)
         prof_row.addWidget(btn_del_prof)
-        prof_lay.addLayout(_make_setting_row("Aktif Oyun Profili", prof_wrap))
+        prof_lay.addLayout(_make_setting_row(ui("Active Game Profile", "Aktif Oyun Profili"), prof_wrap))
 
         glossary_wrap = QWidget()
         glossary_row = QHBoxLayout(glossary_wrap)
@@ -1609,12 +1675,12 @@ class MainWindow(QMainWindow):
         self.btn_glossary_hub.setMinimumHeight(30)
         self.btn_glossary_hub.clicked.connect(self._open_glossary_hub_dialog)
         glossary_row.addWidget(self.btn_glossary_hub)
-        prof_lay.addLayout(_make_setting_row("Özel Terim Sözlüğü (JSON)", glossary_wrap))
+        prof_lay.addLayout(_make_setting_row(ui("Custom Term Glossary (JSON)", "Özel Terim Sözlüğü (JSON)"), glossary_wrap))
 
         tools_row = QHBoxLayout()
         tools_row.setSpacing(10)
 
-        self.btn_benchmark = QPushButton("  Donanım Hız Testi (Benchmark)")
+        self.btn_benchmark = QPushButton(ui(" Hardware Speed Test (Benchmark)", "  Donanım Hız Testi (Benchmark)"))
         self.btn_benchmark.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_benchmark.setIcon(make_flat_icon("gauge", "#D4D4D8", 13))
         self.btn_benchmark.setIconSize(QSize(13, 13))
@@ -1623,7 +1689,7 @@ class MainWindow(QMainWindow):
         self.btn_benchmark.clicked.connect(self.run_benchmark_suite)
         tools_row.addWidget(self.btn_benchmark, stretch=1)
 
-        self.btn_manage = QPushButton("  Bileşenler && Kaldırma Yöneticisi")
+        self.btn_manage = QPushButton(ui(" Components && Uninstall Manager", "  Bileşenler && Kaldırma Yöneticisi"))
         self.btn_manage.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_manage.setIcon(make_flat_icon("manage", "#D4D4D8", 13))
         self.btn_manage.setIconSize(QSize(13, 13))
@@ -1641,7 +1707,7 @@ class MainWindow(QMainWindow):
         meta_lay.setContentsMargins(16, 14, 16, 14)
         meta_lay.setSpacing(10)
 
-        lbl_meta_title = QLabel("KISAYOLLAR, DİL & SİSTEM")
+        lbl_meta_title = QLabel(ui("SHORTCUTS, LANGUAGE & SYSTEM", "KISAYOLLAR, DİL & SİSTEM"))
         lbl_meta_title.setStyleSheet(
             "color: #71717A; font-size: 7.4pt; font-weight: 700; letter-spacing: 0.7px;"
         )
@@ -1650,7 +1716,7 @@ class MainWindow(QMainWindow):
         hk_grid = QGridLayout()
         hk_grid.setHorizontalSpacing(10)
         hk_grid.setVerticalSpacing(4)
-        hk_labels = [("Alan Seç", "roi"), ("Başlat / Durdur", "toggle"), ("Örnek Sahne", "sample")]
+        hk_labels = [(ui("Select Region", "Alan Seç"), "roi"), (ui("Start / Stop", "Başlat / Durdur"), "toggle"), (ui("Sample Scene", "Örnek Sahne"), "sample")]
         self._hk_combos: Dict[str, FlatComboBox] = {}
         for col_idx, (lbl_txt, hk_key) in enumerate(hk_labels):
             lbl_hk = QLabel(lbl_txt)
@@ -1680,18 +1746,18 @@ class MainWindow(QMainWindow):
 
         extra_toggles = QHBoxLayout()
         extra_toggles.setSpacing(16)
-        self.chk_auto_profile = FlatSwitch("Aktif uygulamaya göre profil değiştir")
+        self.chk_auto_profile = FlatSwitch(ui("Switch profile based on the active app", "Aktif uygulamaya göre profil değiştir"))
         self.chk_auto_profile.setChecked(bool(self.settings.get("auto_switch_profiles", False)))
         self.chk_auto_profile.toggled.connect(self._on_auto_profile_toggled)
         extra_toggles.addWidget(self.chk_auto_profile)
 
-        self.chk_minimize_tray = FlatSwitch("Sistem tepsisine küçült")
+        self.chk_minimize_tray = FlatSwitch(ui("Minimise to system tray", "Sistem tepsisine küçült"))
         self.chk_minimize_tray.setChecked(bool(self.settings.get("minimize_to_tray", False)))
         self.chk_minimize_tray.toggled.connect(lambda _: self._save_settings())
         extra_toggles.addWidget(self.chk_minimize_tray)
 
-        self.chk_auto_update = FlatSwitch("Otomatik güncelleme")
-        self.chk_auto_update.setChecked(bool(self.settings.get("check_updates_on_startup", True)))
+        self.chk_auto_update = FlatSwitch(ui("Automatic updates", "Otomatik güncelleme"))
+        self.chk_auto_update.setChecked(bool(self.settings.get("check_updates_on_startup", False)))
         self.chk_auto_update.toggled.connect(lambda _: self._save_settings())
         extra_toggles.addWidget(self.chk_auto_update)
         extra_toggles.addStretch(1)
@@ -1777,14 +1843,14 @@ class MainWindow(QMainWindow):
         self.list_history.clear()
         self._history_entries.clear()
         self._session_start_ts = time.monotonic()
-        self.btn_tab_history.setText("Geçmiş")
+        self.btn_tab_history.setText(ui("History", "Geçmiş"))
 
     def _export_history_srt(self) -> None:
         if not self._history_entries:
-            QMessageBox.information(self, "SRT Dışa Aktar", "Dışa aktarılacak çeviri geçmişi henüz yok.")
+            QMessageBox.information(self, ui("Export SRT", "SRT Dışa Aktar"), ui("There's no translation history to export yet.", "Dışa aktarılacak çeviri geçmişi henüz yok."))
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "SRT Altyazı Olarak Kaydet", "subvision_subtitles.srt", "SubRip (*.srt)"
+            self, ui("Save as SRT Subtitles", "SRT Altyazı Olarak Kaydet"), "subvision_subtitles.srt", "SubRip (*.srt)"
         )
         if not path:
             return
@@ -1793,19 +1859,19 @@ class MainWindow(QMainWindow):
             path,
             bilingual=self.chk_bilingual.isChecked(),
         )
-        QMessageBox.information(self, "SRT Dışa Aktar", f"{count} altyazı satırı kaydedildi:\n{path}")
+        QMessageBox.information(self, ui("Export SRT", "SRT Dışa Aktar"), ui(f"Saved {count} subtitle lines:\n{path}", f"{count} altyazı satırı kaydedildi:\n{path}"))
 
     def _export_history_anki(self) -> None:
         if not self._history_entries:
-            QMessageBox.information(self, "Anki CSV", "Dışa aktarılacak çeviri geçmişi henüz yok.")
+            QMessageBox.information(self, "Anki CSV", ui("There's no translation history to export yet.", "Dışa aktarılacak çeviri geçmişi henüz yok."))
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Anki Flashcard CSV Olarak Kaydet", "subvision_anki.csv", "CSV (*.csv)"
+            self, ui("Save as Anki Flashcard CSV", "Anki Flashcard CSV Olarak Kaydet"), "subvision_anki.csv", "CSV (*.csv)"
         )
         if not path:
             return
         count = export_history_to_anki_csv(self._history_entries, path)
-        QMessageBox.information(self, "Anki CSV", f"{count} kart kaydedildi:\n{path}")
+        QMessageBox.information(self, "Anki CSV", ui(f"Saved {count} cards:\n{path}", f"{count} kart kaydedildi:\n{path}"))
 
     def _refresh_vocab_status(self) -> None:
         if hasattr(self, "lbl_vocab_count"):
@@ -1898,7 +1964,7 @@ class MainWindow(QMainWindow):
         hk = self._hotkeys.get("toggle", "F8")
         if active:
             self.btn_toggle.setIcon(make_flat_icon("stop", "#FFFFFF", 11))
-            self.btn_toggle.setText(f"  Durdur   {hk}")
+            self.btn_toggle.setText(ui(f" Stop {hk}", f"  Durdur   {hk}"))
             self.btn_toggle.setStyleSheet(
                 """
                 QPushButton {
@@ -1918,7 +1984,7 @@ class MainWindow(QMainWindow):
             )
         else:
             self.btn_toggle.setIcon(make_flat_icon("play", "#09090B", 11))
-            self.btn_toggle.setText(f"  Başlat   {hk}")
+            self.btn_toggle.setText(ui(f" Start {hk}", f"  Başlat   {hk}"))
             self.btn_toggle.setStyleSheet(
                 """
                 QPushButton {
@@ -2031,9 +2097,9 @@ class MainWindow(QMainWindow):
                 self.tuning.scan_interval_sec, self.tuning.idle_scan_interval_sec
             )
             self._set_engine_status(
-                f"Canlı Aktif ({self.tuning.scan_fps} FPS)",
+                ui(f"Live ({self.tuning.scan_fps} FPS)", f"Canlı Aktif ({self.tuning.scan_fps} FPS)"),
                 "#22C55E",
-                studio_badge="CANLI",
+                studio_badge=ui("LIVE", "CANLI"),
                 studio_badge_kind="live",
             )
         else:
@@ -2043,13 +2109,13 @@ class MainWindow(QMainWindow):
 
         self.hw_badge.setText(self._format_hw_badge_text())
         self.hw_badge.setToolTip(format_hardware_summary(self.hw_profile, self.tuning))
-        self.lbl_scene_tag.setText(f"Canlı Yakalama · {self.tuning.scan_fps} FPS")
+        self.lbl_scene_tag.setText(ui(f"Live Capture · {self.tuning.scan_fps} FPS", f"Canlı Yakalama · {self.tuning.scan_fps} FPS"))
         self.card_ocr.set_metric(
             self.card_ocr.lbl_val.text(),
-            sub_text=f"Kare Kilidi · {self.tuning.ocr_intra_threads} Thread",
+            sub_text=ui(f"Frame Lock · {self.tuning.ocr_intra_threads} Thread", f"Kare Kilidi · {self.tuning.ocr_intra_threads} Thread"),
         )
         ctype = self.translator.active_compute_type.upper()
-        self.card_nmt.lbl_title.setText(f"ÇEVİRİ ({ctype})")
+        self.card_nmt.lbl_title.setText(ui(f"TRANSLATE ({ctype})", f"ÇEVİRİ ({ctype})"))
         self.card_nmt.set_metric(
             self.card_nmt.lbl_val.text(),
             badge_text=f"{self.translator.cpu_threads} THREAD",
@@ -2072,8 +2138,8 @@ class MainWindow(QMainWindow):
         ctype = self.translator.active_compute_type.upper()
         self.hw_badge.setText(self._format_hw_badge_text())
         self.hw_badge.setToolTip(format_hardware_summary(self.hw_profile, self.tuning))
-        self.card_nmt.lbl_title.setText(f"ÇEVİRİ ({ctype})")
-        self._set_engine_status("Motor Hazır", "#22C55E")
+        self.card_nmt.lbl_title.setText(ui(f"TRANSLATE ({ctype})", f"ÇEVİRİ ({ctype})"))
+        self._set_engine_status(ui("Engine Ready", "Motor Hazır"), "#22C55E")
         self.progress_bar.setValue(100)
         self.progress_bar.hide()
         self.btn_toggle.setEnabled(True)
@@ -2081,7 +2147,7 @@ class MainWindow(QMainWindow):
         self.btn_benchmark.setEnabled(True)
 
     def _on_model_failed(self, err: str) -> None:
-        self._set_engine_status(f"Hata: {err}", "#EF4444")
+        self._set_engine_status(ui(f"Error: {err}", f"Hata: {err}"), "#EF4444")
 
     def open_roi_selector(self) -> None:
         if self.roi_selector.isVisible():
@@ -2127,7 +2193,7 @@ class MainWindow(QMainWindow):
             self.overlay.show()
         self.overlay.align_to_roi(self.roi)
         self.lbl_roi_badge.setText(f"{self.roi['width']} × {self.roi['height']} px")
-        self.btn_select_roi.setText(f"  Alan Seç   {self.roi['width']}×{self.roi['height']}")
+        self.btn_select_roi.setText(ui(f" Select Region {self.roi['width']}×{self.roi['height']}", f"  Alan Seç   {self.roi['width']}×{self.roi['height']}"))
         self._update_session_kpi()
         self._save_settings()
 
@@ -2142,7 +2208,7 @@ class MainWindow(QMainWindow):
             self.toggle_translation()
         else:
             self.overlay.set_subtitle(
-                "Altyazı alanı seçildi. Çeviriyi başlatmak için F8 tuşuna basın."
+                ui("Subtitle region selected. Press F8 to start translating.", "Altyazı alanı seçildi. Çeviriyi başlatmak için F8 tuşuna basın.")
             )
 
     def _on_appearance_changed(self) -> None:
@@ -2152,9 +2218,9 @@ class MainWindow(QMainWindow):
         bilingual = self.chk_bilingual.isChecked()
         auto_fit = self.chk_autofit.isChecked()
 
-        self.lbl_font_cap.setText("Boyut" if auto_fit else "Sabit")
+        self.lbl_font_cap.setText(ui("Size", "Boyut") if auto_fit else ui("Fixed", "Sabit"))
         self.lbl_font_val.setText(f"{f_size} pt")
-        self.lbl_alpha_val.setText(f"%{alpha_pct}")
+        self.lbl_alpha_val.setText(ui(f"{alpha_pct}%", f"%{alpha_pct}"))
         self._update_designer_button_styles()
 
         # Sinematik Önizleme Sahnesi & Sıkı Altyazı Pill'ini Güncelle
@@ -2268,6 +2334,7 @@ class MainWindow(QMainWindow):
     def _on_ui_language_changed(self) -> None:
         lang = str(self.combo_ui_lang.currentData() or "tr")
         self.i18n.set_language(lang)
+        set_ui_language(lang)
         self._save_settings()
         if hasattr(self, "btn_tab_main"):
             self.btn_tab_main.set_nav_text(self.i18n.t("tab_studio"))
@@ -2278,6 +2345,14 @@ class MainWindow(QMainWindow):
             self.btn_refresh_windows.setToolTip(self.i18n.t("target_app_refresh"))
             self.combo_target_app.setToolTip(self.i18n.t("target_app_tooltip"))
             self._refresh_target_windows()
+            QMessageBox.information(
+                self,
+                "SubVision AI",
+                ui(
+                    "Restart SubVision to change all of the text to English.",
+                    "Tüm metinlerin Türkçeye geçmesi için SubVision'ı yeniden başlatın.",
+                ),
+            )
 
     def _refresh_target_windows(self) -> None:
         if not hasattr(self, "combo_target_app"):
@@ -2350,12 +2425,12 @@ class MainWindow(QMainWindow):
             if hasattr(self, "_target_dot"):
                 self._target_dot.setStyleSheet("background-color: #F59E0B; border-radius: 3px; border: none;")
             if hasattr(self, "lbl_target_hint"):
-                self.lbl_target_hint.setText("Alt+Tab Beklemede")
+                self.lbl_target_hint.setText(ui("Paused for Alt+Tab", "Alt+Tab Beklemede"))
         else:
             if hasattr(self, "_target_dot"):
                 self._target_dot.setStyleSheet("background-color: #22C55E; border-radius: 3px; border: none;")
             if hasattr(self, "lbl_target_hint"):
-                self.lbl_target_hint.setText(f"Kilitli: {label}")
+                self.lbl_target_hint.setText(ui(f"Locked: {label}", f"Kilitli: {label}"))
 
     def _on_target_app_changed(self) -> None:
         if not hasattr(self, "combo_target_app"):
@@ -2373,15 +2448,15 @@ class MainWindow(QMainWindow):
         is_ocr_active = bool(self.worker and self.worker.running)
         if not is_ocr_active:
             return
-        target_lbl = self._target_window.short_label() if self._target_window else "Hedef"
+        target_lbl = self._target_window.short_label() if self._target_window else ui("Target", "Hedef")
         if not is_focused:
             self.overlay.set_subtitle("")
             self.overlay.hide()
             self._update_target_hint_label(is_waiting=True)
             self._set_engine_status(
-                f"Beklemede ({target_lbl})",
+                ui(f"Waiting ({target_lbl})", f"Beklemede ({target_lbl})"),
                 "#F59E0B",
-                studio_badge="BEKLE",
+                studio_badge=ui("WAIT", "BEKLE"),
                 studio_badge_kind="waiting",
             )
             self.lbl_toggle_desc.setText(
@@ -2392,9 +2467,9 @@ class MainWindow(QMainWindow):
                 self.overlay.show()
             self._update_target_hint_label(is_waiting=False)
             self._set_engine_status(
-                f"Canlı Aktif ({self.tuning.scan_fps} FPS)",
+                ui(f"Live ({self.tuning.scan_fps} FPS)", f"Canlı Aktif ({self.tuning.scan_fps} FPS)"),
                 "#22C55E",
-                studio_badge="CANLI",
+                studio_badge=ui("LIVE", "CANLI"),
                 studio_badge_kind="live",
             )
             if self._target_window and self._target_window.is_active:
@@ -2402,7 +2477,7 @@ class MainWindow(QMainWindow):
                     self.i18n.t("target_app_active", target=target_lbl)
                 )
             else:
-                self.lbl_toggle_desc.setText("Sıkı Hizalama · Canlı Yakalama Aktif")
+                self.lbl_toggle_desc.setText(ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif"))
 
     def check_for_updates_async(self, silent: bool = False) -> None:
         if UpdateCheckerThread is None:
@@ -2435,7 +2510,7 @@ class MainWindow(QMainWindow):
                 self.lbl_update_status.setStyleSheet("color: #FACC15; font-size: 8.2pt; font-weight: 700;")
             if hasattr(self, "btn_open_release"):
                 if info.has_direct_installer:
-                    self.btn_open_release.setText(f"Şimdi Güncelle (v{info.latest_version})")
+                    self.btn_open_release.setText(ui(f"Update Now (v{info.latest_version})", f"Şimdi Güncelle (v{info.latest_version})"))
                 else:
                     self.btn_open_release.setText(self.i18n.t("updates_download"))
                 self.btn_open_release.setVisible(True)
@@ -2453,25 +2528,25 @@ class MainWindow(QMainWindow):
 
     def _prompt_install_update(self, info: UpdateInfo) -> None:
         box = QMessageBox(self)
-        box.setWindowTitle("SubVision AI — Yeni Sürüm Mevcut")
+        box.setWindowTitle(ui("SubVision AI — New Version Available", "SubVision AI — Yeni Sürüm Mevcut"))
         box.setIcon(QMessageBox.Icon.Information)
         size_mb = f" ({info.asset_size / (1024 * 1024):.1f} MB)" if info.asset_size > 0 else ""
         notes_preview = (info.release_notes or "").strip()
         if len(notes_preview) > 360:
             notes_preview = notes_preview[:360].rstrip() + "..."
         body = (
-            f"Yeni SubVision AI v{info.latest_version} sürümü hazır (mevcut: v{info.current_version}).\n\n"
-            f"Uygulama GitHub Releases üzerinden yeni paketi indirip otomatik olarak güncelleyebilir{size_mb}."
+            ui(f"SubVision AI v{info.latest_version} is ready (current: v{info.current_version}).\n\nThe app can download the new package from GitHub Releases and update itself{size_mb}.", f"Yeni SubVision AI v{info.latest_version} sürümü hazır (mevcut: v{info.current_version}).\n\n"
+            f"Uygulama GitHub Releases üzerinden yeni paketi indirip otomatik olarak güncelleyebilir{size_mb}.")
         )
         if notes_preview:
-            body += f"\n\nSürüm Notları:\n{notes_preview}"
+            body += ui(f"\n\nRelease Notes:\n{notes_preview}", f"\n\nSürüm Notları:\n{notes_preview}")
         box.setText(body)
 
         btn_install = None
         if info.has_direct_installer and UpdateDownloadThread is not None:
-            btn_install = box.addButton("Şimdi Güncelle", QMessageBox.ButtonRole.AcceptRole)
-        btn_web = box.addButton("GitHub'da Aç", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("Daha Sonra", QMessageBox.ButtonRole.RejectRole)
+            btn_install = box.addButton(ui("Update Now", "Şimdi Güncelle"), QMessageBox.ButtonRole.AcceptRole)
+        btn_web = box.addButton(ui("Open on GitHub", "GitHub'da Aç"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(ui("Later", "Daha Sonra"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
 
         clicked = box.clickedButton()
@@ -2492,13 +2567,13 @@ class MainWindow(QMainWindow):
 
         updates_dir = os.path.join(DATA_DIR, "updates")
         progress = QProgressDialog(
-            f"SubVision AI v{info.latest_version} indiriliyor...",
-            "İptal",
+            ui(f"Downloading SubVision AI v{info.latest_version}...", f"SubVision AI v{info.latest_version} indiriliyor..."),
+            ui("Cancel", "İptal"),
             0,
             100,
             self,
         )
-        progress.setWindowTitle("SubVision AI — Otomatik Güncelleme")
+        progress.setWindowTitle(ui("SubVision AI — Automatic Update", "SubVision AI — Otomatik Güncelleme"))
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         progress.setMinimumWidth(420)
@@ -2516,14 +2591,14 @@ class MainWindow(QMainWindow):
                 progress.setMaximum(100)
                 progress.setValue(pct)
                 progress.setLabelText(
-                    f"SubVision AI v{info.latest_version} indiriliyor...\n"
-                    f"{downloaded / (1024 * 1024):.1f} MB / {total / (1024 * 1024):.1f} MB (%{pct})"
+                    ui(f"Downloading SubVision AI v{info.latest_version}...\n{downloaded / (1024 * 1024):.1f} MB / {total / (1024 * 1024):.1f} MB ({pct}%)", f"SubVision AI v{info.latest_version} indiriliyor...\n"
+                    f"{downloaded / (1024 * 1024):.1f} MB / {total / (1024 * 1024):.1f} MB (%{pct})")
                 )
             else:
                 progress.setMaximum(0)
                 progress.setLabelText(
-                    f"SubVision AI v{info.latest_version} indiriliyor... "
-                    f"({downloaded / (1024 * 1024):.1f} MB)"
+                    ui(f"Downloading SubVision AI v{info.latest_version}... ({downloaded / (1024 * 1024):.1f} MB)", f"SubVision AI v{info.latest_version} indiriliyor... "
+                    f"({downloaded / (1024 * 1024):.1f} MB)")
                 )
 
         def _on_status(msg: str) -> None:
@@ -2534,13 +2609,13 @@ class MainWindow(QMainWindow):
             progress.close()
             self._update_progress_dlg = None
             if error_msg:
-                if "iptal" in error_msg.lower():
+                if any(word in error_msg.lower() for word in ("cancelled", "iptal")):
                     return
                 res = QMessageBox.warning(
                     self,
-                    "Güncelleme Hatası",
-                    f"Otomatik güncelleme indirilemedi:\n{error_msg}\n\n"
-                    "GitHub sürüm sayfasını tarayıcıda açmak ister misiniz?",
+                    ui("Update Error", "Güncelleme Hatası"),
+                    ui(f"Couldn't download the update:\n{error_msg}\n\nOpen the GitHub releases page in your browser?", f"Otomatik güncelleme indirilemedi:\n{error_msg}\n\n"
+                    "GitHub sürüm sayfasını tarayıcıda açmak ister misiniz?"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
                 if res == QMessageBox.StandardButton.Yes:
@@ -2552,8 +2627,8 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 QMessageBox.warning(
                     self,
-                    "Güncelleme Başlatılamadı",
-                    f"Kurulum başlatılırken hata oluştu:\n{exc}",
+                    ui("Couldn't Start Update", "Güncelleme Başlatılamadı"),
+                    ui(f"An error occurred while starting the installer:\n{exc}", f"Kurulum başlatılırken hata oluştu:\n{exc}"),
                 )
                 return
 
@@ -2562,7 +2637,7 @@ class MainWindow(QMainWindow):
                 self._force_quit = True
                 QTimer.singleShot(150, QApplication.quit)
             else:
-                QMessageBox.information(self, "SubVision AI Güncelleme", status_msg)
+                QMessageBox.information(self, ui("SubVision AI Update", "SubVision AI Güncelleme"), status_msg)
 
         progress.canceled.connect(thread.cancel)
         thread.progress_changed.connect(_on_progress)
@@ -2583,7 +2658,8 @@ class MainWindow(QMainWindow):
         for name in self.profile_manager.list_names():
             cfg = self.profile_manager.get_profile(name) or {}
             proc = cfg.get("process_name")
-            label = f"{name} ({proc})" if proc else name
+            shown = ui("Default", "Varsayılan") if name == ProfileManager.DEFAULT_PROFILE_NAME else name
+            label = f"{shown} ({proc})" if proc else shown
             self.combo_profile.addItem(label, name)
         idx = self.combo_profile.findData(cur)
         if idx >= 0:
@@ -2595,10 +2671,10 @@ class MainWindow(QMainWindow):
             return
         self.combo_glossary_pack.blockSignals(True)
         self.combo_glossary_pack.clear()
-        self.combo_glossary_pack.addItem("Kapalı (Yalnızca Dahili Sözlük)", "none")
+        self.combo_glossary_pack.addItem(ui("Off (Built-in Glossary Only)", "Kapalı (Yalnızca Dahili Sözlük)"), "none")
         if self.custom_glossary.packs:
             self.combo_glossary_pack.addItem(
-                f"Tüm Özel Paketler ({len(self.custom_glossary.packs)} paket)", "all"
+                ui(f"All Custom Packs ({len(self.custom_glossary.packs)} packs)", f"Tüm Özel Paketler ({len(self.custom_glossary.packs)} paket)"), "all"
             )
             for pid, pack in self.custom_glossary.packs.items():
                 self.combo_glossary_pack.addItem(pack.name, pid)
@@ -2770,17 +2846,17 @@ class MainWindow(QMainWindow):
     def _on_save_profile_clicked(self) -> None:
         name, ok = QInputDialog.getText(
             self,
-            "Profil Kaydet",
-            "Profil adı (örn. Spider-Man 2, Netflix, VLC):",
-            text=str(self.combo_profile.currentData() or "Oyun Profili"),
+            ui("Save Profile", "Profil Kaydet"),
+            ui("Profile name (e.g. Spider-Man 2, Netflix, VLC):", "Profil adı (örn. Spider-Man 2, Netflix, VLC):"),
+            text=str(self.combo_profile.currentData() or ui("Game Profile", "Oyun Profili")),
         )
         if not ok or not name.strip():
             return
         default_proc = self._target_window.process_name if self._target_window else ""
         proc, _ = QInputDialog.getText(
             self,
-            "Otomatik Uygulama Eşleştirme (Opsiyonel)",
-            "İsteğe bağlı .exe adı (örn. vlc.exe, Spider-Man2.exe — boş bırakılabilir):",
+            ui("Automatic App Matching (Optional)", "Otomatik Uygulama Eşleştirme (Opsiyonel)"),
+            ui("Optional .exe name (e.g. vlc.exe, Spider-Man2.exe — can be left blank):", "İsteğe bağlı .exe adı (örn. vlc.exe, Spider-Man2.exe — boş bırakılabilir):"),
             text=default_proc,
         )
         self.profile_manager.save_profile(
@@ -2869,21 +2945,21 @@ class MainWindow(QMainWindow):
         self.tray_icon.setToolTip(f"SubVision AI v{APP_VERSION}")
         menu = QMenu(self)
 
-        act_show = QAction("Stüdyoyu Göster", self)
+        act_show = QAction(ui("Show Studio", "Stüdyoyu Göster"), self)
         act_show.triggered.connect(self._restore_from_tray)
         menu.addAction(act_show)
 
-        act_toggle = QAction("Çeviriyi Başlat / Durdur", self)
+        act_toggle = QAction(ui("Start / Stop Translation", "Çeviriyi Başlat / Durdur"), self)
         act_toggle.triggered.connect(self.toggle_translation)
         menu.addAction(act_toggle)
 
-        act_roi = QAction("Altyazı Alanını Seç", self)
+        act_roi = QAction(ui("Select Subtitle Region", "Altyazı Alanını Seç"), self)
         act_roi.triggered.connect(self.open_roi_selector)
         menu.addAction(act_roi)
 
         menu.addSeparator()
 
-        act_quit = QAction("Çıkış", self)
+        act_quit = QAction(ui("Quit", "Çıkış"), self)
         act_quit.triggered.connect(self._quit_from_tray)
         menu.addAction(act_quit)
 
@@ -2908,8 +2984,14 @@ class MainWindow(QMainWindow):
         tr = self.lbl_tr_preview.text().strip()
         if (
             tr
-            and not tr.startswith("Türkçe çeviri burada")
-            and not tr.startswith("Türkçe çeviri orijinal altyazı boyutunda")
+            and not tr.startswith(
+                (
+                    "Translation appears here",
+                    "Translation will appear here",
+                    "Türkçe çeviri burada",
+                    "Türkçe çeviri orijinal altyazı boyutunda",
+                )
+            )
         ):
             QGuiApplication.clipboard().setText(tr)
 
@@ -2924,11 +3006,11 @@ class MainWindow(QMainWindow):
         hit_pct = int((hits / req) * 100) if req > 0 else 0
         self.lbl_roi_badge.setText(f"{self.roi['width']} × {self.roi['height']} px")
         if hasattr(self, "btn_select_roi"):
-            self.btn_select_roi.setText(f"  Alan Seç   {self.roi['width']}×{self.roi['height']}")
+            self.btn_select_roi.setText(ui(f" Select Region {self.roi['width']}×{self.roi['height']}", f"  Alan Seç   {self.roi['width']}×{self.roi['height']}"))
         self.card_stats.set_metric(
-            f"{req} Çeviri",
-            sub_text=f"ROI {self.roi['width']}×{self.roi['height']} · %{hit_pct}",
-            badge_text=f"%{hit_pct} CACHE" if req > 0 else f"{self.tuning.scan_fps} FPS",
+            ui(f"{req} Translations", f"{req} Çeviri"),
+            sub_text=ui(f"ROI {self.roi['width']}×{self.roi['height']} · {hit_pct}%", f"ROI {self.roi['width']}×{self.roi['height']} · %{hit_pct}"),
+            badge_text=ui(f"{hit_pct}% CACHE", f"%{hit_pct} CACHE") if req > 0 else f"{self.tuning.scan_fps} FPS",
             bar_pct=max(12, hit_pct),
         )
 
@@ -2947,28 +3029,61 @@ class MainWindow(QMainWindow):
     def _reset_ui_to_stopped_state(self, desc_text: Optional[str] = None) -> None:
         self._set_toggle_button_style(active=False)
         self._update_target_hint_label(is_waiting=False)
-        self._set_engine_status("Motor Hazır", "#22C55E", studio_badge="", studio_badge_kind="muted")
-        self.lbl_toggle_desc.setText(desc_text or "Sıkı Hizalama · Alt+Tab Korumalı")
-        self.lbl_scene_tag.setText(f"Hazır · {self.tuning.scan_fps} FPS")
+        self._set_engine_status(ui("Engine Ready", "Motor Hazır"), "#22C55E", studio_badge="", studio_badge_kind="muted")
+        self.lbl_toggle_desc.setText(desc_text or ui("Tight Fit · Alt+Tab Protection", "Sıkı Hizalama · Alt+Tab Korumalı"))
+        self.lbl_scene_tag.setText(ui(f"Ready · {self.tuning.scan_fps} FPS", f"Hazır · {self.tuning.scan_fps} FPS"))
         self.overlay.set_subtitle("")
         if not self.roi_selector.isVisible():
             self.overlay.show()
+
+    def _ensure_screen_capture(self) -> Optional[ScreenShareCapture]:
+        """On Wayland, starts screen sharing once and keeps it for later runs."""
+        if not needs_screen_share():
+            return None
+        if self.screen_capture is None:
+            capture = ScreenShareCapture(QGuiApplication.primaryScreen(), parent=self)
+            capture.first_frame.connect(
+                lambda: self.lbl_toggle_desc.setText(ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif"))
+            )
+            # Queued, so a failure during start() is handled after the worker exists.
+            capture.failed.connect(
+                self._on_screen_capture_failed, Qt.ConnectionType.QueuedConnection
+            )
+            self.screen_capture = capture
+            capture.start()
+        return self.screen_capture
+
+    def _release_screen_capture(self) -> None:
+        if self.screen_capture is not None:
+            self.screen_capture.stop()
+            self.screen_capture.deleteLater()
+            self.screen_capture = None
+
+    def _on_screen_capture_failed(self, err: str) -> None:
+        self.stop_translation(reset_ui=True)
+        self._release_screen_capture()
+        QMessageBox.warning(self, ui("Screen Capture", "Ekran Yakalama"), ui(f"Screen capture failed:\n{err}", f"Ekran yakalama başarısız oldu:\n{err}"))
 
     def _on_audio_worker_error(self, err: str) -> None:
         if self.audio_worker is not None:
             self.audio_worker.stop()
             self._retire_worker(self.audio_worker)
             self.audio_worker = None
-        self._reset_ui_to_stopped_state(f"Canlı ses başlatılamadı: {err}")
-        QMessageBox.warning(self, "Canlı Ses (Whisper)", err)
+        self._reset_ui_to_stopped_state(ui(f"Couldn't start live audio: {err}", f"Canlı ses başlatılamadı: {err}"))
+        QMessageBox.warning(self, ui("Live Audio (Whisper)", "Canlı Ses (Whisper)"), err)
 
     def stop_translation(self, reset_ui: bool = True) -> None:
         """Stops any active OCR or Live Audio translation worker safely."""
+        if self.narrator is not None:
+            self.narrator.stop()
         if self.worker is not None:
             w_ref = self.worker
             self.worker = None
             w_ref.stop()
             self._retire_worker(w_ref)
+        # Sharing never started (e.g. the prompt was cancelled): ask again next time.
+        if self.screen_capture is not None and not self.screen_capture.has_frame:
+            self._release_screen_capture()
         if self.audio_worker is not None:
             a_ref = self.audio_worker
             self.audio_worker = None
@@ -3004,7 +3119,7 @@ class MainWindow(QMainWindow):
                     if hasattr(self, "combo_whisper_model")
                     else "tiny.en"
                 )
-                self.lbl_scene_tag.setText(f"Canlı Ses · Whisper {whisper_model}")
+                self.lbl_scene_tag.setText(ui(f"Live Audio · Whisper {whisper_model}", f"Canlı Ses · Whisper {whisper_model}"))
                 self.audio_worker = AudioCaptureTranslateWorker(
                     translator=self.translator,
                     model_size=whisper_model,
@@ -3019,13 +3134,13 @@ class MainWindow(QMainWindow):
                 self.audio_worker.error_occurred.connect(self._on_audio_worker_error)
                 self.audio_worker.start()
                 self._set_engine_status(
-                    f"Canlı Ses ({whisper_model})",
+                    ui(f"Live Audio ({whisper_model})", f"Canlı Ses ({whisper_model})"),
                     "#22C55E",
-                    studio_badge="CANLI",
+                    studio_badge=ui("LIVE", "CANLI"),
                     studio_badge_kind="live",
                 )
             else:
-                self.lbl_scene_tag.setText(f"Canlı Yakalama · {self.tuning.scan_fps} FPS")
+                self.lbl_scene_tag.setText(ui(f"Live Capture · {self.tuning.scan_fps} FPS", f"Canlı Yakalama · {self.tuning.scan_fps} FPS"))
                 self.worker = CaptureTranslateWorker(
                     ocr_engine=self.ocr_engine,
                     translator=self.translator,
@@ -3033,6 +3148,7 @@ class MainWindow(QMainWindow):
                     scan_interval_sec=self.tuning.scan_interval_sec,
                     idle_scan_interval_sec=self.tuning.idle_scan_interval_sec,
                     target_filter=self._target_window,
+                    capture=self._ensure_screen_capture(),
                     parent=self,
                 )
                 self.worker.subtitle_updated.connect(self._on_subtitle_updated)
@@ -3043,9 +3159,9 @@ class MainWindow(QMainWindow):
                 )
                 self.worker.start()
                 self._set_engine_status(
-                    f"Canlı Aktif ({self.tuning.scan_fps} FPS)",
+                    ui(f"Live ({self.tuning.scan_fps} FPS)", f"Canlı Aktif ({self.tuning.scan_fps} FPS)"),
                     "#22C55E",
-                    studio_badge="CANLI",
+                    studio_badge=ui("LIVE", "CANLI"),
                     studio_badge_kind="live",
                 )
 
@@ -3054,8 +3170,10 @@ class MainWindow(QMainWindow):
                     self.i18n.t("target_app_active", target=self._target_window.short_label())
                 )
             else:
-                self.lbl_toggle_desc.setText("Sıkı Hizalama · Canlı Yakalama Aktif")
+                self.lbl_toggle_desc.setText(ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif"))
             self._set_toggle_button_style(active=True)
+            if self.worker is not None and self.screen_capture and not self.screen_capture.has_frame:
+                self.lbl_toggle_desc.setText(ui("Waiting for screen sharing: share your whole screen.", "Ekran paylaşımı bekleniyor: tüm ekranınızı paylaşın."))
 
     def _on_subtitle_updated(
         self,
@@ -3067,12 +3185,17 @@ class MainWindow(QMainWindow):
         orig_line_h: int = 0,
         layout: Optional[dict] = None,
     ) -> None:
-        self.overlay.set_subtitle(
-            tr_text,
-            en_text,
-            orig_line_h_px=orig_line_h,
-            layout=layout if isinstance(layout, dict) else None,
-        )
+        # Not in audio mode: the narrator's voice would be captured and read again.
+        if self.chk_narrate.isChecked() and self.audio_worker is None:
+            self.overlay.set_subtitle("")
+            self.narrator.say(en_text)
+        else:
+            self.overlay.set_subtitle(
+                tr_text,
+                en_text,
+                orig_line_h_px=orig_line_h,
+                layout=layout if isinstance(layout, dict) else None,
+            )
         self.lbl_en_preview.setText(en_text)
         self.lbl_tr_preview.setText(tr_text)
 
@@ -3084,12 +3207,12 @@ class MainWindow(QMainWindow):
 
         self.card_ocr.set_metric(
             f"{ocr_ms:.1f} ms",
-            sub_text="RapidOCR ONNX · Kare Kilidi",
+            sub_text=ui("RapidOCR ONNX · Frame Lock", "RapidOCR ONNX · Kare Kilidi"),
             bar_pct=ocr_pct,
         )
         self.card_nmt.set_metric(
             f"{tr_ms:.3f} ms" if is_cached else f"{tr_ms:.1f} ms",
-            sub_text="Önbellek / Sözlük"
+            sub_text=ui("Cache / Glossary", "Önbellek / Sözlük")
             if is_cached
             else f"CTranslate2 {ctype} · {self.translator.cpu_threads} Thread",
             badge_text="CACHE" if is_cached else ctype,
@@ -3097,9 +3220,9 @@ class MainWindow(QMainWindow):
         )
         self.card_total.set_metric(
             f"{total_ms:.1f} ms",
-            sub_text="Anlık algı eşiği altı (<150 ms)"
+            sub_text=ui("Below perception threshold (<150 ms)", "Anlık algı eşiği altı (<150 ms)")
             if total_ms < 150
-            else "Gerçek zamanlı yanıt",
+            else ui("Real-time response", "Gerçek zamanlı yanıt"),
             badge_text="INSTANT" if is_cached else "REAL-TIME",
             bar_pct=tot_pct,
         )
@@ -3113,7 +3236,7 @@ class MainWindow(QMainWindow):
             elapsed_sec=max(0.0, time.monotonic() - self._session_start_ts),
         )
         self._history_entries.append(entry)
-        tag = "ÖNBELLEK" if is_cached else ctype
+        tag = ui("CACHE", "ÖNBELLEK") if is_cached else ctype
         card = self._create_history_card(stamp, total_ms, tag, en_text, tr_text)
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, tr_text)
@@ -3132,7 +3255,7 @@ class MainWindow(QMainWindow):
         self.list_history.setItemWidget(item, card)
         if self.list_history.count() > 25:
             self.list_history.takeItem(self.list_history.count() - 1)
-        self.btn_tab_history.setText(f"Geçmiş ({self.list_history.count()})")
+        self.btn_tab_history.setText(ui(f"History ({self.list_history.count()})", f"Geçmiş ({self.list_history.count()})"))
 
     @staticmethod
     def _create_history_card(
@@ -3162,6 +3285,35 @@ class MainWindow(QMainWindow):
 
     def _on_subtitle_cleared(self) -> None:
         self.overlay.set_subtitle("")
+        if self.narrator is not None:
+            self.narrator.forget()
+
+    def _on_voice_changed(self) -> None:
+        voice = self.combo_voice.currentData()
+        if voice and self.narrator is not None:
+            self._voice = voice
+            self.narrator.set_speak(self._voice_engines.speaker(voice))
+            self._save_settings()
+
+    def _apply_dialogue_panel(self, enabled: bool) -> None:
+        self.ocr_engine.dialogue_panel = enabled
+        self.ocr_engine.reset_state()
+        if self.narrator is not None:
+            self.narrator.stop()
+            self.narrator.dialogue_panel = enabled
+            # Reading a whole panel takes longer than 0.3 s, so wait longer for it to settle.
+            self.narrator.settle_sec = 1.0 if enabled else 0.3
+
+    def _on_dialogue_panel_toggled(self, enabled: bool) -> None:
+        self._apply_dialogue_panel(enabled)
+        self._save_settings()
+
+    def _on_narrate_toggled(self, enabled: bool) -> None:
+        if enabled:
+            self.overlay.set_subtitle("")
+        elif self.narrator is not None:
+            self.narrator.stop()
+        self._save_settings()
 
     def run_sample_test(self) -> None:
         if not self.translator.is_ready:
@@ -3170,7 +3322,7 @@ class MainWindow(QMainWindow):
             self.overlay.show()
         category, sample_en = self._samples[self._sample_idx % len(self._samples)]
         self._sample_idx += 1
-        self.lbl_scene_tag.setText(f"Örnek Sahne · {category}")
+        self.lbl_scene_tag.setText(ui(f"Sample Scene · {category}", f"Örnek Sahne · {category}"))
         tr_text, tr_ms, is_cached = self.translator.translate_with_metrics(sample_en)
         self._on_subtitle_updated(sample_en, tr_text, 19.8, tr_ms, is_cached)
 
@@ -3181,7 +3333,7 @@ class MainWindow(QMainWindow):
             return
 
         self.btn_benchmark.setEnabled(False)
-        self.btn_benchmark.setText("  Ölçülüyor...")
+        self.btn_benchmark.setText(ui(" Measuring...", " Ölçülüyor..."))
         self.bench_worker = BenchmarkWorker(
             self.ocr_engine, self.translator, self.hw_profile, parent=self
         )
@@ -3190,11 +3342,11 @@ class MainWindow(QMainWindow):
 
     def _on_benchmark_finished(self, rep: dict) -> None:
         self.btn_benchmark.setEnabled(True)
-        self.btn_benchmark.setText("  Donanım Hız Testi Yap (Benchmark)")
+        self.btn_benchmark.setText(ui(" Hardware Speed Test (Benchmark)", " Donanım Hız Testi Yap (Benchmark)"))
 
         self.card_ocr.set_metric(
             f"{rep['avg_ocr_ms']:.1f} ms",
-            sub_text=f"Kare Kilidi: {rep['pixel_lock_ms']:.2f} ms",
+            sub_text=ui(f"Frame Lock: {rep['pixel_lock_ms']:.2f} ms", f"Kare Kilidi: {rep['pixel_lock_ms']:.2f} ms"),
             bar_pct=int(min(100, (rep["avg_ocr_ms"] / 80.0) * 100)),
         )
         self.card_nmt.set_metric(
@@ -3204,12 +3356,23 @@ class MainWindow(QMainWindow):
         )
         self.card_total.set_metric(
             f"{rep['total_cold_ms']:.1f} ms",
-            sub_text=f"Önbellekli Toplam: {rep['total_cached_ms']:.1f} ms",
+            sub_text=ui(f"Cached Total: {rep['total_cached_ms']:.1f} ms", f"Önbellekli Toplam: {rep['total_cached_ms']:.1f} ms"),
             bar_pct=int(min(100, (rep["total_cold_ms"] / 150.0) * 100)),
         )
 
         msg = (
-            f"SubVision AI — Donanım Performans Raporu\n"
+            (
+            ui(f"SubVision AI — Hardware Performance Report\n"
+            f"─────────────────────────────────────────────────\n"
+            f"CPU:  {rep['cpu_name']} ({rep['cores']})\n"
+            f"Profile / Mode:  {self.tuning.effective_profile.upper()} · CTranslate2 {rep['compute_type']}\n\n"
+            f"1. Static Frame Lock (Frame Diff Lock):  {rep['pixel_lock_ms']:.3f} ms\n"
+            f"2. Fast Line Read (RapidOCR):  {rep['avg_ocr_ms']:.1f} ms\n"
+            f"3. AI Translation ({rep['threads']} Thread):  {rep['avg_nmt_ms']:.1f} ms\n"
+            f"4. Cache / Glossary Response:  {rep['cache_ms']:.4f} ms\n\n"
+            f"Total Latency (New Subtitle):  {rep['total_cold_ms']:.1f} ms\n"
+            f"Total Latency (Cached):  {rep['total_cached_ms']:.1f} ms\n"
+            f"Graphics Card (VRAM) Load:  0 MB (100% CPU)", f"SubVision AI — Donanım Performans Raporu\n"
             f"─────────────────────────────────────────────────\n"
             f"İşlemci:  {rep['cpu_name']} ({rep['cores']})\n"
             f"Profil / Mod:  {self.tuning.effective_profile.upper()} · CTranslate2 {rep['compute_type']}\n\n"
@@ -3219,9 +3382,10 @@ class MainWindow(QMainWindow):
             f"4. Önbellek / Sözlük Yanıtı:  {rep['cache_ms']:.4f} ms\n\n"
             f"Toplam Gecikme (Yeni Altyazı):  {rep['total_cold_ms']:.1f} ms\n"
             f"Toplam Gecikme (Önbellekli):  {rep['total_cached_ms']:.1f} ms\n"
-            f"Ekran Kartı (VRAM) Yükü:  0 MB (%100 CPU)"
+            f"Ekran Kartı (VRAM) Yükü:  0 MB (%100 CPU)")
         )
-        QMessageBox.information(self, "Donanım Performans Raporu", msg)
+        )
+        QMessageBox.information(self, ui("Hardware Performance Report", "Donanım Performans Raporu"), msg)
 
     @staticmethod
     def _calc_dir_size_mb(path: str) -> float:
@@ -3250,7 +3414,7 @@ class MainWindow(QMainWindow):
         runtime_mb = self._calc_dir_size_mb(os.path.join(app_dir, "runtime"))
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("SubVision AI — Bileşen ve Kaldırma Yöneticisi")
+        dlg.setWindowTitle(ui("SubVision AI — Components & Uninstall Manager", "SubVision AI — Bileşen ve Kaldırma Yöneticisi"))
         dlg.setWindowIcon(create_app_icon())
         dlg.setMinimumWidth(540)
         dlg.setStyleSheet(
@@ -3284,40 +3448,40 @@ class MainWindow(QMainWindow):
         dlg_logo.setFixedSize(38, 38)
         hdr_row.addWidget(dlg_logo)
 
-        lbl_h = QLabel("İndirilen Bileşenler ve Kaldırma Seçenekleri")
+        lbl_h = QLabel(ui("Downloaded Components and Removal Options", "İndirilen Bileşenler ve Kaldırma Seçenekleri"))
         lbl_h.setStyleSheet("color: #FFFFFF; font-size: 11.5pt; font-weight: 700;")
         hdr_row.addWidget(lbl_h, stretch=1)
         v_card.addLayout(hdr_row)
 
         lbl_desc = QLabel(
-            "Program ile birlikte yüklenen bileşenleri aşağıdan opsiyonel olarak seçip "
-            "temizleyebilir veya tam kaldırma sihirbazını başlatabilirsiniz:"
+            ui("Choose which installed components to clear below, or start the full uninstall wizard:", "Program ile birlikte yüklenen bileşenleri aşağıdan opsiyonel olarak seçip "
+            "temizleyebilir veya tam kaldırma sihirbazını başlatabilirsiniz:")
         )
         lbl_desc.setWordWrap(True)
         lbl_desc.setStyleSheet("color: #94A3B8; font-size: 8.8pt;")
         v_card.addWidget(lbl_desc)
 
         chk_cache = QCheckBox(
-            f"1. Çeviri Önbelleği ve Geçmişi Temizle ({self.translator.cache_size} cümle)"
+            ui(f"1. Clear Translation Cache and History ({self.translator.cache_size} sentences)", f"1. Çeviri Önbelleği ve Geçmişi Temizle ({self.translator.cache_size} cümle)")
         )
         chk_cache.setChecked(True)
         v_card.addWidget(chk_cache)
 
         chk_settings = QCheckBox(
-            "2. Kişisel Kullanıcı Ayarları ve Alan Kalibrasyonunu Sıfırla (user_settings.json)"
+            ui("2. Reset Personal Settings and Region Calibration (user_settings.json)", "2. Kişisel Kullanıcı Ayarları ve Alan Kalibrasyonunu Sıfırla (user_settings.json)")
         )
         chk_settings.setChecked(False)
         v_card.addWidget(chk_settings)
 
         chk_model = QCheckBox(
-            f"3. İndirilen Yapay Zeka Çeviri Modelini Sil (models/opus-en-tr-ct2 — {model_mb:.1f} MB)"
+            ui(f"3. Delete Downloaded AI Translation Model (models/opus-en-tr-ct2 — {model_mb:.1f} MB)", f"3. İndirilen Yapay Zeka Çeviri Modelini Sil (models/opus-en-tr-ct2 — {model_mb:.1f} MB)")
         )
         chk_model.setChecked(False)
         chk_model.setStyleSheet("color: #FACC15; font-weight: 600;")
         v_card.addWidget(chk_model)
 
         lbl_runtime_info = QLabel(
-            f"• Taşınabilir Çalışma Ortamı (runtime/): {runtime_mb:.1f} MB  |  Konum: {app_dir}"
+            ui(f"• Portable Runtime (runtime/): {runtime_mb:.1f} MB | Location: {app_dir}", f"• Taşınabilir Çalışma Ortamı (runtime/): {runtime_mb:.1f} MB  |  Konum: {app_dir}")
         )
         lbl_runtime_info.setWordWrap(True)
         lbl_runtime_info.setStyleSheet("color: #64748B; font-size: 8.2pt; padding-top: 4px;")
@@ -3328,24 +3492,24 @@ class MainWindow(QMainWindow):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
-        btn_clean = QPushButton("Seçili Bileşenleri Temizle")
+        btn_clean = QPushButton(ui("Clear Selected Components", "Seçili Bileşenleri Temizle"))
         btn_clean.setStyleSheet(
             "QPushButton { background-color: #1C1C21; border: 1px solid #3F3F4A; color: #F59E0B; border-radius: 7px; padding: 7px 14px; font-weight: 600; }"
             "QPushButton:hover { background-color: #25252C; border-color: #F59E0B; }"
         )
 
-        btn_uninst = QPushButton("Tam Kaldırma Yardımcısını Aç")
+        btn_uninst = QPushButton(ui("Open Full Uninstall Helper", "Tam Kaldırma Yardımcısını Aç"))
         btn_uninst.setStyleSheet(
             "QPushButton { background-color: #DC2626; border: 1px solid #DC2626; color: #FFFFFF; border-radius: 7px; padding: 7px 14px; font-weight: 600; }"
             "QPushButton:hover { background-color: #B91C1C; }"
         )
 
-        btn_close = QPushButton("Kapat")
+        btn_close = QPushButton(ui("Close", "Kapat"))
         btn_close.clicked.connect(dlg.reject)
 
         def _on_clean_clicked() -> None:
             if not (chk_cache.isChecked() or chk_settings.isChecked() or chk_model.isChecked()):
-                QMessageBox.information(dlg, "SubVision AI", "Lütfen temizlemek için en az bir bileşen seçin.")
+                QMessageBox.information(dlg, "SubVision AI", ui("Select at least one component to clear.", "Lütfen temizlemek için en az bir bileşen seçin."))
                 return
 
             cleaned_items: List[str] = []
@@ -3353,7 +3517,7 @@ class MainWindow(QMainWindow):
                 self.translator.clear_cache()
                 self._clear_history()
                 self._update_session_kpi()
-                cleaned_items.append("Çeviri önbelleği ve diyalog geçmişi")
+                cleaned_items.append(ui("Translation cache and dialogue history", "Çeviri önbelleği ve diyalog geçmişi"))
 
             if chk_settings.isChecked():
                 for p in (CONFIG_PATH, CRASH_LOG_PATH, os.path.join(app_dir, "benchmark_results.json")):
@@ -3362,7 +3526,7 @@ class MainWindow(QMainWindow):
                             os.remove(p)
                         except Exception:
                             pass
-                cleaned_items.append("Kullanıcı ayarları (user_settings.json)")
+                cleaned_items.append(ui("User settings (user_settings.json)", "Kullanıcı ayarları (user_settings.json)"))
 
             if chk_model.isChecked():
                 self.stop_translation(reset_ui=True)
@@ -3371,13 +3535,13 @@ class MainWindow(QMainWindow):
 
                 shutil.rmtree(self.translator.model_dir, ignore_errors=True)
                 self.btn_toggle.setEnabled(False)
-                self.lbl_model_status.setText("●  Model Silindi")
-                cleaned_items.append("İndirilen yapay zeka çeviri modeli (~227 MB)")
+                self.lbl_model_status.setText(ui("●  Model Deleted", "●  Model Silindi"))
+                cleaned_items.append(ui("Downloaded AI translation model (~227 MB)", "İndirilen yapay zeka çeviri modeli (~227 MB)"))
 
             QMessageBox.information(
                 dlg,
-                "SubVision AI — Temizlendi",
-                "Seçili bileşenler başarıyla temizlendi:\n• " + "\n• ".join(cleaned_items),
+                ui("SubVision AI — Cleared", "SubVision AI — Temizlendi"),
+                ui("The selected components were cleared:\n• ", "Seçili bileşenler başarıyla temizlendi:\n• ") + "\n• ".join(cleaned_items),
             )
             dlg.accept()
 
@@ -3392,16 +3556,16 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(
                     dlg,
                     "SubVision AI",
-                    "SubVisionAI-Uninstaller.exe bulunamadı.\nDerlemek için: python scripts/build_exe.py",
+                    ui("SubVisionAI-Uninstaller.exe not found.\nTo build it: python scripts/build_exe.py", "SubVisionAI-Uninstaller.exe bulunamadı.\nDerlemek için: python scripts/build_exe.py"),
                 )
                 return
 
             ans = QMessageBox.question(
                 dlg,
-                "Tam Kaldırma Yardımcısı",
-                "Kaldırma Yardımcısının (SubVisionAI-Uninstaller.exe) çalışma ortamı dosyalarını "
+                ui("Full Uninstall Helper", "Tam Kaldırma Yardımcısı"),
+                ui("This window will close so the Uninstall Helper (SubVisionAI-Uninstaller.exe) can delete the runtime files.\n\nStart the Uninstall Helper now?", "Kaldırma Yardımcısının (SubVisionAI-Uninstaller.exe) çalışma ortamı dosyalarını "
                 "serbestçe silebilmesi için mevcut uygulama penceresi kapatılacak.\n\n"
-                "Kaldırma Yardımcısını şimdi başlatmak istiyor musunuz?",
+                "Kaldırma Yardımcısını şimdi başlatmak istiyor musunuz?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if ans == QMessageBox.StandardButton.Yes:
@@ -3500,6 +3664,7 @@ class MainWindow(QMainWindow):
             if retired.isRunning():
                 retired.wait(1200)
         self._retired_workers.clear()
+        self._release_screen_capture()
         if self.update_thread and self.update_thread.isRunning():
             self.update_thread.wait(1000)
         if self.tray_icon is not None:
@@ -3532,9 +3697,9 @@ def _install_crash_logger() -> None:
                 if app is not None and QThread.currentThread() == app.thread():
                     QMessageBox.critical(
                         None,
-                        "SubVision AI — Beklenmeyen Hata",
-                        f"Uygulama çalışırken beklenmeyen bir hata oluştu:\n\n{exc_value}\n\n"
-                        f"Detaylı hata kaydı şuraya yazıldı:\n{CRASH_LOG_PATH}",
+                        ui("SubVision AI — Unexpected Error", "SubVision AI — Beklenmeyen Hata"),
+                        ui(f"The app hit an unexpected error:\n\n{exc_value}\n\nA detailed error log was written to:\n{CRASH_LOG_PATH}", f"Uygulama çalışırken beklenmeyen bir hata oluştu:\n\n{exc_value}\n\n"
+                        f"Detaylı hata kaydı şuraya yazıldı:\n{CRASH_LOG_PATH}"),
                     )
             except Exception:
                 pass

@@ -40,6 +40,7 @@ from subvision.hardware import (
     query_ct2_supported_compute_types,
     select_compute_type_candidates,
 )
+from subvision.i18n import ui
 from subvision.language_packs import (
     DEFAULT_LANG_PAIR,
     LanguagePackManager,
@@ -104,6 +105,7 @@ def _is_model_corruption_error(exc: Exception) -> bool:
         "memory",
         "iptal",
         "cancel",
+        "no cpu compute type could start",
         "hiçbir cpu hesaplama tipiyle",
         "unsupported compute",
         "compute type",
@@ -264,14 +266,14 @@ class LocalEnTrTranslator:
         last_err: Optional[Exception] = None
         for attempt in range(1, 4):
             if cancel_check and cancel_check():
-                raise RuntimeError("Model indirmesi iptal edildi.")
+                raise RuntimeError(ui("Model download cancelled.", "Model indirmesi iptal edildi."))
             try:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
 
                 if progress_callback:
-                    retry_note = f" (Deneme {attempt}/3)" if attempt > 1 else ""
-                    progress_callback(f"İndiriliyor: {fname}{retry_note}...", 0)
+                    retry_note = ui(f" (Attempt {attempt}/3)", f" (Deneme {attempt}/3)") if attempt > 1 else ""
+                    progress_callback(ui(f"Downloading: {fname}{retry_note}...", f"İndiriliyor: {fname}{retry_note}..."), 0)
 
                 req = urllib.request.Request(
                     url, headers={"User-Agent": "SubVision-AI-Subtitle-Engine/2.0"}
@@ -286,7 +288,7 @@ class LocalEnTrTranslator:
 
                     while True:
                         if cancel_check and cancel_check():
-                            raise RuntimeError("Model indirmesi iptal edildi.")
+                            raise RuntimeError(ui("Model download cancelled.", "Model indirmesi iptal edildi."))
                         chunk = resp.read(chunk_size)
                         if not chunk:
                             break
@@ -299,12 +301,12 @@ class LocalEnTrTranslator:
                                 mb_done = downloaded / (1024 * 1024)
                                 mb_total = total_size / (1024 * 1024)
                                 progress_callback(
-                                    f"İndiriliyor: {fname} ({mb_done:.1f} / {mb_total:.1f} MB)",
+                                    ui(f"Downloading: {fname} ({mb_done:.1f} / {mb_total:.1f} MB)", f"İndiriliyor: {fname} ({mb_done:.1f} / {mb_total:.1f} MB)"),
                                     pct,
                                 )
 
                 if os.path.getsize(tmp_path) < min_bytes:
-                    raise IOError(f"{fname} eksik indirildi.")
+                    raise IOError(ui(f"{fname} downloaded incompletely.", f"{fname} eksik indirildi."))
 
                 if os.path.exists(dest_path):
                     os.remove(dest_path)
@@ -318,7 +320,7 @@ class LocalEnTrTranslator:
                     except OSError:
                         pass
                 if cancel_check and cancel_check():
-                    raise RuntimeError("Model indirmesi iptal edildi.") from exc
+                    raise RuntimeError(ui("Model download cancelled.", "Model indirmesi iptal edildi.")) from exc
                 last_err = exc
                 if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
                     break
@@ -327,7 +329,7 @@ class LocalEnTrTranslator:
                 slept = 0.0
                 while slept < sleep_total:
                     if cancel_check and cancel_check():
-                        raise RuntimeError("Model indirmesi iptal edildi.") from exc
+                        raise RuntimeError(ui("Model download cancelled.", "Model indirmesi iptal edildi.")) from exc
                     step = min(0.15, sleep_total - slept)
                     time.sleep(step)
                     slept += step
@@ -347,7 +349,7 @@ class LocalEnTrTranslator:
         os.makedirs(self.model_dir, exist_ok=True)
         for fname, min_bytes in self.model_files_min_size.items():
             if cancel_check and cancel_check():
-                raise RuntimeError("Model indirmesi iptal edildi.")
+                raise RuntimeError(ui("Model download cancelled.", "Model indirmesi iptal edildi."))
             if fname == "shared_vocabulary.json":
                 if has_valid_ct2_vocabulary(self.model_dir, shared_min_bytes=min_bytes):
                     continue
@@ -361,7 +363,7 @@ class LocalEnTrTranslator:
                     continue
                 except urllib.error.HTTPError as http_exc:
                     if http_exc.code != 404:
-                        raise RuntimeError(f"Model indirilemedi ({fname}): {http_exc}") from http_exc
+                        raise RuntimeError(ui(f"Couldn't download the model ({fname}): {http_exc}", f"Model indirilemedi ({fname}): {http_exc}")) from http_exc
                     # Split-vocabulary models provide source_vocabulary.json + target_vocabulary.json
                     split_min = max(1, min(50_000, min_bytes // 2))
                     for split_name in ("source_vocabulary.json", "target_vocabulary.json"):
@@ -374,11 +376,11 @@ class LocalEnTrTranslator:
                             )
                         except Exception as split_exc:
                             raise RuntimeError(
-                                f"Model indirilemedi ({split_name}): {split_exc}"
+                                ui(f"Couldn't download the model ({split_name}): {split_exc}", f"Model indirilemedi ({split_name}): {split_exc}")
                             ) from split_exc
                     continue
                 except Exception as exc:
-                    raise RuntimeError(f"Model indirilemedi ({fname}): {exc}") from exc
+                    raise RuntimeError(ui(f"Couldn't download the model ({fname}): {exc}", f"Model indirilemedi ({fname}): {exc}")) from exc
 
             try:
                 self._download_single_file(
@@ -388,9 +390,9 @@ class LocalEnTrTranslator:
                     cancel_check=cancel_check,
                 )
             except Exception as exc:
-                if "iptal" in str(exc).lower():
+                if any(word in str(exc).lower() for word in ("cancelled", "iptal")):
                     raise
-                raise RuntimeError(f"Model indirilemedi ({fname}): {exc}") from exc
+                raise RuntimeError(ui(f"Couldn't download the model ({fname}): {exc}", f"Model indirilemedi ({fname}): {exc}")) from exc
 
     def _create_ct2_translator(self, ct2_model_path: str) -> Tuple[ctranslate2.Translator, str]:
         """
@@ -466,7 +468,7 @@ class LocalEnTrTranslator:
                 errors.append(f"{ctype}: {exc}")
 
         raise RuntimeError(
-            "CTranslate2 hiçbir CPU hesaplama tipiyle başlatılamadı ("
+            ui("CTranslate2 failed: no CPU compute type could start (", "CTranslate2 hiçbir CPU hesaplama tipiyle başlatılamadı (")
             + " | ".join(errors[-3:])
             + ")"
         )
@@ -515,17 +517,17 @@ class LocalEnTrTranslator:
         CTranslate2 hesaplama tipiyle (INT8 / INT8_FLOAT32 / FLOAT32) RAM'e yükler.
         """
         if cancel_check and cancel_check():
-            raise RuntimeError("Model yüklemesi iptal edildi.")
+            raise RuntimeError(ui("Model loading cancelled.", "Model yüklemesi iptal edildi."))
 
         if not self.is_model_downloaded():
             self.download_model(progress_callback=progress_callback, cancel_check=cancel_check)
 
         if cancel_check and cancel_check():
-            raise RuntimeError("Model yüklemesi iptal edildi.")
+            raise RuntimeError(ui("Model loading cancelled.", "Model yüklemesi iptal edildi."))
 
         pair_label = f"{self.source_lang.upper()} ➔ {self.target_lang.upper()}"
         if progress_callback:
-            progress_callback(f"{pair_label} Model işlemcinize uygun modda RAM'e yükleniyor...", 92)
+            progress_callback(ui(f"{pair_label} Loading the model into RAM in the mode that suits your CPU...", f"{pair_label} Model işlemcinize uygun modda RAM'e yükleniyor..."), 92)
 
         with self._engine_lock:
             try:
@@ -536,12 +538,12 @@ class LocalEnTrTranslator:
                 )
                 if not should_repair or (cancel_check and cancel_check()):
                     raise RuntimeError(
-                        f"Çeviri motoru başlatılamadı: {first_err}"
+                        ui(f"Couldn't start the translation engine: {first_err}", f"Çeviri motoru başlatılamadı: {first_err}")
                     ) from first_err
 
                 # Yalnızca gerçek dosya eksikliği veya bozulmasında onarım/yeniden indirme yap
                 if progress_callback:
-                    progress_callback("Model dosyası doğrulanıyor ve onarılıyor...", 5)
+                    progress_callback(ui("Checking and repairing the model file...", "Model dosyası doğrulanıyor ve onarılıyor..."), 5)
                 self.translator = None
                 self.source_sp = None
                 self.target_sp = None
@@ -552,7 +554,7 @@ class LocalEnTrTranslator:
                     self._init_engines()
                 except Exception as second_err:
                     raise RuntimeError(
-                        f"Çeviri motoru başlatılamadı: {second_err} (İlk hata: {first_err})"
+                        ui(f"Couldn't start the translation engine: {second_err} (First error: {first_err})", f"Çeviri motoru başlatılamadı: {second_err} (İlk hata: {first_err})")
                     ) from second_err
 
         # Isınma (Warm-up) çevirisi (İstatistikleri sıfırla)
@@ -564,7 +566,7 @@ class LocalEnTrTranslator:
 
         if progress_callback:
             progress_callback(
-                f"Model hazır! ({pair_label} | CTranslate2 {self.active_compute_type.upper()} • {self.cpu_threads} Thread)",
+                ui(f"Model ready! ({pair_label} | CTranslate2 {self.active_compute_type.upper()} • {self.cpu_threads} Thread)", f"Model hazır! ({pair_label} | CTranslate2 {self.active_compute_type.upper()} • {self.cpu_threads} Thread)"),
                 100,
             )
 

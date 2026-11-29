@@ -1,3 +1,39 @@
+> ## About this fork: spoken narration on Linux
+>
+> This is a fork of [SubVision AI by Andaç Başaran](https://github.com/Andacbasaran/subvision-ai-subtitle-translator). The rest of this README is the original project's, and its download links give you the **original app**, without the changes below.
+>
+> **Added here**
+> - **Narration:** reads English subtitles aloud with offline Kokoro or Piper voices.
+> - **Chat log mode:** for games that keep older dialogue on screen. It reads only new sentences.
+> - **Wayland screen capture** through the desktop's screen-sharing prompt.
+> - **Fixes** for subtitles missed over a still background, and for the preview box moving on tall selections.
+> - **Interface:** English by default, with Turkish still selectable (restart after switching).
+> - Automatic update checks are **off** by default. Updates come from the original project, so installing one replaces these changes.
+>
+> **Run from source on Linux** (needs [uv](https://docs.astral.sh/uv/) and `pw-play`, `paplay` or `aplay`)
+> ```bash
+> git clone https://github.com/tanuki2k/subvision-ai-subtitle-translator.git
+> cd subvision-ai-subtitle-translator
+> uv venv --python 3.12
+> uv pip install -r requirements.txt kokoro-onnx piper-tts
+>
+> # Kokoro voices (about 340 MB)
+> curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+> curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+> # Optional faster Piper voice
+> .venv/bin/python -m piper.download_voices en_US-lessac-medium
+>
+> QT_QPA_PLATFORM=xcb .venv/bin/python main.py
+> ```
+> Then, in **Settings**, turn on **Narrate** and pick a voice. Select the subtitle area, click **Start** and, on Wayland, share your **whole primary screen**. For dialogue panels, use **Full Frame** reading with **Chat log mode**.
+>
+> **Limits**
+> - Tried only on KDE Plasma (Wayland). Windows, macOS, the packaged installers and Live Audio mode are untested with these changes.
+> - Shortcuts work during games on Windows only. On Linux, the app window must have focus.
+> - Narration still needs the translation model, because translation runs in the background.
+> - With narration off, the translation overlay can cover a tall selection and may be read back by the app.
+> - The Turkish text for the new features was written by AI and hasn't been reviewed by a native speaker.
+
 <div align="center">
 
 <img src="assets/app_icon.png" alt="SubVision AI Logo" width="96" height="96" />

@@ -25,6 +25,7 @@ import mss
 import numpy as np
 from rapidocr_onnxruntime import RapidOCR
 
+from subvision.dialogue import is_heading, sentence_key
 from subvision.glossary import clean_ocr_text, is_plausible_subtitle_text
 from subvision.hardware import (
     RuntimeTuning,
@@ -70,6 +71,7 @@ class SubtitleOCREngine:
         self.use_color_mask = use_color_mask
         self.ocr_mode = ocr_mode if use_color_mask else "full_ocr"
         self.similarity_threshold = similarity_threshold
+        self.dialogue_panel = False
 
         self._prev_raw_thumb: Optional[np.ndarray] = None
         self._prev_thumb: Optional[np.ndarray] = None
@@ -549,6 +551,9 @@ class SubtitleOCREngine:
     def is_similar_to_last(self, new_text: str) -> bool:
         if not self._last_clean_text or not new_text:
             return False
+        if self.dialogue_panel:
+            # One short new line barely changes a long panel, so any new letters count.
+            return sentence_key(new_text) == sentence_key(self._last_clean_text)
         a = new_text.lower()
         b = self._last_clean_text.lower()
         if a == b:
@@ -665,6 +670,13 @@ class SubtitleOCREngine:
                 if box_heights:
                     measured_h = sorted(box_heights)[len(box_heights) // 2]
                     measured_lines = max(1, len(accepted_boxes) or len(valid_lines))
+
+        if self.dialogue_panel:
+            if len(accepted_boxes) == len(valid_lines):
+                accepted_boxes = [
+                    box for box, line in zip(accepted_boxes, valid_lines) if not is_heading(line)
+                ]
+            valid_lines = [line for line in valid_lines if not is_heading(line)]
 
         raw_joined = " ".join(valid_lines)
         cleaned = clean_ocr_text(raw_joined)

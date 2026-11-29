@@ -15,6 +15,8 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
+from subvision.i18n import ui
+
 _CACHED_WRITABLE_DATA_DIR: Optional[str] = None
 
 # CTranslate2 için öncelik sırası (hız + bellek verimliliği -> maksimum uyumluluk)
@@ -625,14 +627,16 @@ def get_ui_font_family() -> str:
 
 def format_hardware_summary(hw: HardwareProfile, tuning: RuntimeTuning) -> str:
     tier_labels: Dict[str, str] = {
-        PROFILE_ECO: "Eko / Düşük CPU",
-        PROFILE_BALANCED: "Dengeli",
-        PROFILE_PERFORMANCE: "Yüksek Performans",
+        PROFILE_ECO: ui("Eco / Low CPU", "Eko / Düşük CPU"),
+        PROFILE_BALANCED: ui("Balanced", "Dengeli"),
+        PROFILE_PERFORMANCE: ui("High Performance", "Yüksek Performans"),
     }
     tier_tr = tier_labels.get(tuning.effective_profile, tuning.effective_profile)
-    simd_str = ", ".join(f.upper() for f in hw.isa_features) if hw.isa_features else "Standart"
+    simd_str = ", ".join(f.upper() for f in hw.isa_features) if hw.isa_features else ui("Standard", "Standart")
     return (
-        f"{hw.short_cpu_label} ({hw.physical_cores}C/{hw.logical_cores}T, {hw.arch}) • "
+        ui(f"{hw.short_cpu_label} ({hw.physical_cores}C/{hw.logical_cores}T, {hw.arch}) • "
+        f"Profile: {tier_tr} • NMT: {tuning.nmt_threads}T • OCR: {tuning.ocr_intra_threads}T • "
+        f"{tuning.scan_fps} FPS • ISA: {simd_str}", f"{hw.short_cpu_label} ({hw.physical_cores}C/{hw.logical_cores}T, {hw.arch}) • "
         f"Profil: {tier_tr} • NMT: {tuning.nmt_threads}T • OCR: {tuning.ocr_intra_threads}T • "
-        f"{tuning.scan_fps} FPS • ISA: {simd_str}"
+        f"{tuning.scan_fps} FPS • ISA: {simd_str}")
     )

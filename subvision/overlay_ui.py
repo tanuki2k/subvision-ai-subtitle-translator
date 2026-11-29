@@ -815,6 +815,24 @@ def compute_dynamic_overlay_plan(
     )
 
 
+def overlay_window_flags(platform: str, qt_platform: str) -> Qt.WindowType:
+    """Window type for the subtitle overlay: on top, click-through and visible over other apps."""
+    flags = (
+        Qt.WindowType.FramelessWindowHint
+        | Qt.WindowType.WindowStaysOnTopHint
+        | Qt.WindowType.WindowTransparentForInput
+    )
+    if platform == "darwin":
+        # macOS'ta Qt.WindowType.Tool pencereyi uygulama odak kaybedince gizler;
+        # bunun yerine odak almayan, her zaman üstte duran çerçevesiz pencere kullanılır.
+        return flags | Qt.WindowType.WindowDoesNotAcceptFocus
+    if qt_platform == "xcb":
+        # X11 desktops such as KDE hide tool windows while their app is inactive. A window
+        # the window manager doesn't manage stays visible, with no taskbar entry or focus.
+        return flags | Qt.WindowType.X11BypassWindowManagerHint | Qt.WindowType.WindowDoesNotAcceptFocus
+    return flags | Qt.WindowType.Tool
+
+
 class SubtitleOverlayWindow(QWidget):
     """
     Oyun, dizi veya film üzerinde tıklamaları arkaya geçiren (Click-Through),
@@ -846,22 +864,7 @@ class SubtitleOverlayWindow(QWidget):
         self._local_roi_rect = QRect(0, 0, 800, 105)
         self._render_plan: Optional[DynamicOverlayPlan] = None
 
-        if sys.platform == "darwin":
-            # macOS'ta Qt.WindowType.Tool pencereyi uygulama odak kaybedince gizler;
-            # bunun yerine odak almayan, her zaman üstte duran çerçevesiz pencere kullanılır.
-            self.setWindowFlags(
-                Qt.WindowType.FramelessWindowHint
-                | Qt.WindowType.WindowStaysOnTopHint
-                | Qt.WindowType.WindowTransparentForInput
-                | Qt.WindowType.WindowDoesNotAcceptFocus
-            )
-        else:
-            self.setWindowFlags(
-                Qt.WindowType.FramelessWindowHint
-                | Qt.WindowType.WindowStaysOnTopHint
-                | Qt.WindowType.Tool
-                | Qt.WindowType.WindowTransparentForInput
-            )
+        self.setWindowFlags(overlay_window_flags(sys.platform, QGuiApplication.platformName()))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 

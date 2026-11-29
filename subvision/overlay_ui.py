@@ -833,6 +833,34 @@ def overlay_window_flags(platform: str, qt_platform: str) -> Qt.WindowType:
     return flags | Qt.WindowType.Tool
 
 
+class AlignmentFrame(QWidget):
+    """
+    Dashed frame around the selected region. It's a window of its own because the translation
+    may sit elsewhere, and it paints only outside the region so OCR never sees it.
+    """
+
+    MARGIN = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowFlags(overlay_window_flags(sys.platform, QGuiApplication.platformName()))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+    def surround(self, region: QRect) -> None:
+        m = self.MARGIN
+        self.setGeometry(region.adjusted(-m, -m, m, m))
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        try:
+            painter.setPen(QPen(QColor(245, 158, 11, 210), 1.4, Qt.PenStyle.DashLine))
+            painter.drawRect(QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0))
+        finally:
+            painter.end()
+
+
 class SubtitleOverlayWindow(QWidget):
     """
     Oyun, dizi veya film üzerinde tıklamaları arkaya geçiren (Click-Through),
@@ -851,6 +879,7 @@ class SubtitleOverlayWindow(QWidget):
         self.overlay_mode = "cover"  # 'cover' (Orijinalin Tam Üstünü Kapat) veya 'above' (Hemen Üstünde)
         self._effective_mode = "cover"
         self.show_guide_border = False
+        self.guide = AlignmentFrame()
         self.show_bilingual = False
         self.capture_excluded = False
 
@@ -884,6 +913,7 @@ class SubtitleOverlayWindow(QWidget):
         super().showEvent(event)
         _configure_macos_overlay_window(self)
         self.capture_excluded = set_window_exclude_from_capture(self, True)
+        self._sync_guide(True)
 
     def _smooth_layout_if_same_sentence(
         self, en_text: str, new_layout: Optional[Dict]
@@ -1022,6 +1052,7 @@ class SubtitleOverlayWindow(QWidget):
             )
 
         self.setGeometry(self._canvas_rect)
+        self.guide.surround(self._roi_rect)
         self._rebuild_render_plan()
         self.update()
 
@@ -1069,7 +1100,15 @@ class SubtitleOverlayWindow(QWidget):
 
     def set_guide_border(self, enabled: bool) -> None:
         self.show_guide_border = bool(enabled)
-        self.update()
+        self._sync_guide()
+
+    def _sync_guide(self, overlay_visible: Optional[bool] = None) -> None:
+        visible = self.isVisible() if overlay_visible is None else overlay_visible
+        self.guide.setVisible(self.show_guide_border and visible)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._sync_guide(False)
 
     @staticmethod
     def _build_backdrop_path(plan: DynamicOverlayPlan) -> QPainterPath:
@@ -1118,16 +1157,6 @@ class SubtitleOverlayWindow(QWidget):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-            # 1) Hizalama rehber çerçevesi açıksa tam seçili ROI sınırını göster
-            if self.show_guide_border:
-                roi_box = QRectF(self._local_roi_rect).adjusted(1.5, 1.5, -1.5, -1.5)
-                if not self._render_plan:
-                    painter.setBrush(QColor(12, 12, 14, 115))
-                else:
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor(245, 158, 11, 210), 1.4, Qt.PenStyle.DashLine))
-                painter.drawRoundedRect(roi_box, 8.0, 8.0)
 
             # 2) Aktif altyazı varsa YALNIZCA sıkı hesaplanan arka planı ve metni çiz
             plan = self._render_plan

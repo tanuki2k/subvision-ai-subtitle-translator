@@ -473,6 +473,10 @@ class FlatComboBox(QComboBox):
         super().__init__(parent)
         self._on_before_popup = on_before_popup
 
+    def wheelEvent(self, event) -> None:
+        # Qt would change the choice. Passing the event on scrolls the page instead.
+        event.ignore()
+
     def showPopup(self) -> None:
         if callable(self._on_before_popup):
             try:

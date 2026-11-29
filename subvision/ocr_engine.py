@@ -787,6 +787,8 @@ class SubtitleOCREngine:
             ):
                 self._last_bright_ratio = bright_ratio
                 self._fade_wait_frames = 1
+                # The next frame may be identical (still background): it must still be read.
+                self._prev_raw_thumb = None
                 elapsed = (time.perf_counter() - t0) * 1000.0
                 return "UNCHANGED", self._last_clean_text, elapsed
 

@@ -21,6 +21,7 @@ import numpy as np
 
 from subvision.dialogue import READ_DEFAULT, panel_segments, split_sentences
 from subvision.glossary import extract_speaker_and_body
+from subvision.hardware import detect_hardware_profile
 from subvision.i18n import ui
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,14 @@ VOICES = {
 }
 VOICES["piper_lessac"] = "Lessac — American (Piper, fastest)"
 _PLAYERS = ("pw-play", "paplay", "aplay")
+
+
+def kokoro_threads(physical_cores: int) -> int:
+    """
+    Left to itself, ONNX Runtime keeps nearly every thread busy. On an 8-core processor,
+    8 threads were quicker and used less than half the processor time, leaving more for the game.
+    """
+    return max(1, min(8, physical_cores))
 
 
 def voice_label(voice_id: str) -> str:
@@ -185,17 +194,23 @@ class VoiceEngines:
                     self._piper.synthesize_wav(sentence, wav_file)
                 return
             if self._kokoro is None:
-                from kokoro_onnx import Kokoro
-
-                self._kokoro = Kokoro(
-                    os.path.join(self._data_dir, KOKORO_MODEL),
-                    os.path.join(self._data_dir, KOKORO_VOICES),
-                )
+                self._kokoro = self._load_kokoro()
             language = "en-gb" if voice_id.startswith("b") else "en-us"
             _write_wav(
                 path,
                 *self._kokoro.create(sentence, voice=voice_id, lang=language, speed=float(speed or 1.0)),
             )
+
+    def _load_kokoro(self):
+        import onnxruntime
+        from kokoro_onnx import Kokoro
+
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = kokoro_threads(detect_hardware_profile().physical_cores)
+        session = onnxruntime.InferenceSession(
+            os.path.join(self._data_dir, KOKORO_MODEL), options, providers=["CPUExecutionProvider"]
+        )
+        return Kokoro.from_session(session, os.path.join(self._data_dir, KOKORO_VOICES))
 
     def speaker(self, voice_id: str) -> Callable:
         """speak() takes text, or (voice id or None, text) pieces; None means this voice."""

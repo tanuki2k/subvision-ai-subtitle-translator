@@ -901,7 +901,6 @@ class MainWindow(QMainWindow):
         self.btn_select_roi.setIcon(make_flat_icon("target", "#D4D4D8", 13))
         self.btn_select_roi.setIconSize(QSize(13, 13))
         self.btn_select_roi.setMinimumHeight(38)
-        self.btn_select_roi.setToolTip(ui("Select the subtitle region (F7)", "Altyazı bölgesini seçin (F7)"))
         self.btn_select_roi.setStyleSheet(
             """
             QPushButton {
@@ -924,7 +923,7 @@ class MainWindow(QMainWindow):
         cmd_row.addWidget(self.btn_select_roi)
 
         # Ana Yüksek Kontrastlı Düz Beyaz Başlat CTA (F8)
-        self.btn_toggle = QPushButton(ui(" Start F8", "  Başlat   F8"))
+        self.btn_toggle = QPushButton()  # text set by _set_toggle_button_style
         self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.setIcon(make_flat_icon("play", "#09090B", 12))
         self.btn_toggle.setIconSize(QSize(12, 12))
@@ -972,7 +971,7 @@ class MainWindow(QMainWindow):
             "QPushButton:disabled { color: #52525B; border-color: #1E1E24; background-color: #121215; }"
         )
 
-        self.btn_test = QPushButton(ui(" Sample (F9)", " Örnek (F9)"))
+        self.btn_test = QPushButton()  # text set by _update_shortcut_labels
         self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test.setIcon(make_flat_icon("preview", "#D4D4D8", 12))
         self.btn_test.setIconSize(QSize(12, 12))
@@ -1007,9 +1006,9 @@ class MainWindow(QMainWindow):
         prev_v.setSpacing(12)
         prev_v.addStretch(1)
 
-        self.lbl_en_preview = QLabel(
-            ui("Waiting for subtitles — press Sample (F9) to test.", "Altyazı bekleniyor — test etmek için Örnek (F9) butonunu kullanabilirsiniz.")
-        )
+        self.lbl_en_preview = QLabel(self._waiting_text())
+        self._shown_waiting_text = self._waiting_text()
+        self._update_shortcut_labels()
         self.lbl_en_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_en_preview.setWordWrap(True)
         prev_v.addWidget(self.lbl_en_preview)
@@ -2222,8 +2221,12 @@ class MainWindow(QMainWindow):
             self._resume_after_roi = False
             self.toggle_translation()
         else:
+            key = self._hotkeys.get("toggle", "F8")
             self.overlay.set_subtitle(
-                ui("Subtitle region selected. Press F8 to start translating.", "Altyazı alanı seçildi. Çeviriyi başlatmak için F8 tuşuna basın.")
+                ui(
+                    f"Subtitle region selected. Press {key} to start translating.",
+                    f"Altyazı alanı seçildi. Çeviriyi başlatmak için {key} tuşuna basın.",
+                )
             )
 
     def _on_appearance_changed(self) -> None:
@@ -2950,8 +2953,29 @@ class MainWindow(QMainWindow):
                 self._hk_cap_labels[hk_key].setText(val)
         is_active = bool((self.worker and self.worker.running) or (self.audio_worker and self.audio_worker.isRunning()))
         self._set_toggle_button_style(active=is_active)
+        self._update_shortcut_labels()
         self._register_global_hotkeys()
         self._save_settings()
+
+    def _waiting_text(self) -> str:
+        key = self._hotkeys.get("sample", "F9")
+        return ui(
+            f"Waiting for subtitles — press Sample ({key}) to test.",
+            f"Altyazı bekleniyor — test etmek için Örnek ({key}) butonunu kullanabilirsiniz.",
+        )
+
+    def _update_shortcut_labels(self) -> None:
+        """Text that names a shortcut key, apart from the Start button."""
+        roi_key = self._hotkeys.get("roi", "F7")
+        sample_key = self._hotkeys.get("sample", "F9")
+        self.btn_select_roi.setToolTip(
+            ui(f"Select the subtitle region ({roi_key})", f"Altyazı bölgesini seçin ({roi_key})")
+        )
+        self.btn_test.setText(ui(f" Sample ({sample_key})", f" Örnek ({sample_key})"))
+        # Replace the waiting message only; a subtitle may be showing there instead.
+        if self.lbl_en_preview.text() == self._shown_waiting_text:
+            self.lbl_en_preview.setText(self._waiting_text())
+        self._shown_waiting_text = self._waiting_text()
 
     def _setup_system_tray(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():

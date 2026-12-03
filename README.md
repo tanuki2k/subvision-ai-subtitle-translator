@@ -25,13 +25,21 @@
 >
 > QT_QPA_PLATFORM=xcb .venv/bin/python main.py
 > ```
-> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen**, then draw around the subtitles. Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**, and choose whether it also reads speaker names, skill checks, buttons, player choices and your selected reply. One voice reads everything unless you switch on different voices for each of those. The sorting is made for Esoteric Ebb. **Character Voices** uses a game's file in `voice_packs/` to give characters their own voice for quoted speech, and there can be a voice for each of the six skills. Put your own copy in a `voice_packs` folder in the app's data folder to change it. The Esoteric Ebb file uses names, races and ages from the [Esoteric Ebb Wiki](https://esotericebb.wiki.gg) (CC BY-SA 4.0), with gender inferred from pronouns; its voice choices are drafts.
+> Then, in **Settings**, turn on **Narrate** and pick a voice. Click **Select Region**; on Wayland, first share your **whole primary screen** or **one window**, then draw around the subtitles (for a window, on a picture of it). Click **Start**. For dialogue panels, use **Full Frame** reading with **Chat log mode**, and choose whether it also reads speaker names, skill checks, buttons, player choices and your selected reply. One voice reads everything unless you switch on different voices for each of those. The sorting is made for Esoteric Ebb. **Character Voices** uses a game's file in `voice_packs/` to give characters their own voice for quoted speech, and there can be a voice for each of the six skills. Put your own copy in a `voice_packs` folder in the app's data folder to change it. The Esoteric Ebb file uses names, races and ages from the [Esoteric Ebb Wiki](https://esotericebb.wiki.gg) (CC BY-SA 4.0), with gender inferred from pronouns; its voice choices are drafts.
+>
+> **Shortcuts during games on Linux:** in KDE, open **System Settings → Keyboard → Shortcuts**, add a **Command or Script** for each line below (use the full path to your copy) and give it free keys, such as Meta+F7, F8 and F9. SubVision must already be running.
+> ```
+> /path/to/subvision-ai-subtitle-translator/scripts/subvision_ctl.py select-region
+> /path/to/subvision-ai-subtitle-translator/scripts/subvision_ctl.py toggle
+> /path/to/subvision-ai-subtitle-translator/scripts/subvision_ctl.py sample
+> ```
 >
 > **Profiles** save the reading area and settings, including Narrate, the voice and Chat log mode. Save one while your game is running, keep the suggested program name, and turn on **Switch profile when its game starts**. On Linux it switches when that program starts, not when you change windows.
 >
 > **Limits**
 > - Tried only on KDE Plasma (Wayland). Windows, macOS, the packaged installers and Live Audio mode are untested with these changes.
-> - Shortcuts work during games on Windows only. On Linux, the app window must have focus.
+> - Window sharing needs the distribution's Python with PyGObject, plus GStreamer and its PipeWire plugin; without them only screens can be shared. For a window, translations appear only in the app, and resizing it means selecting the region again.
+> - The app's own F7–F9 shortcuts work during games on Windows only. On Linux, use your desktop's shortcuts (below).
 > - Narration skips translation, but the app still loads the translation model at startup.
 > - With narration off, the translation overlay can cover a tall selection and may be read back by the app.
 > - The Turkish text for the new features was written by AI and hasn't been reviewed by a native speaker.

@@ -89,6 +89,7 @@ from subvision.narrator import (
 )
 from subvision.ocr_engine import SubtitleOCREngine
 from subvision.overlay_ui import ROISelectorOverlay, SubtitleOverlayWindow
+from subvision.portal_capture import PortalCapture, helper_available
 from subvision.profiles import (
     ProfileManager,
     get_foreground_process_name,
@@ -96,6 +97,8 @@ from subvision.profiles import (
     match_running,
     running_programs,
 )
+from subvision.region_picker import pick_region
+from subvision.remote_control import serve as serve_remote_commands
 from subvision.screen_capture import ScreenShareCapture, needs_screen_share
 from subvision.translator import LocalEnTrTranslator, detect_mps_available
 from subvision.ui_widgets import (
@@ -205,6 +208,7 @@ class MainWindow(QMainWindow):
         self.settings = self._load_settings()
         self.screen_capture: Optional[ScreenShareCapture] = None
         self._select_region_after_share = False
+        self._start_after_share = False
         self.i18n = LanguageManager(self.settings.get("ui_language", "en"))
         set_ui_language(self.i18n.lang)
         problems = {voice: unavailable_reason(voice, DATA_DIR) for voice in VOICES}
@@ -219,6 +223,8 @@ class MainWindow(QMainWindow):
             Narrator(self._voice_engines.speaker(self._voice)) if self._voice else None
         )
         self.profile_manager = ProfileManager(self.settings.get("profiles"))
+        saved_window_roi = self.settings.get("window_roi")
+        self.window_roi = saved_window_roi if isinstance(saved_window_roi, dict) else None
         self.custom_glossary = CustomGlossaryManager()
         self.custom_glossary.set_active_pack(str(self.settings.get("glossary_pack", "none")))
         self.lang_pack_manager = LanguagePackManager()
@@ -474,6 +480,7 @@ class MainWindow(QMainWindow):
                 "chat_log_voices": self._chat_voices() if getattr(self, "_voices", None) and hasattr(self, "_chat_voice_combos") else self.settings.get("chat_log_voices"),
                 "chat_log_read": self._chat_read() if hasattr(self, "_chat_read_switches") else self.settings.get("chat_log_read"),
                 "dialogue_panel": self.chk_dialogue_panel.isChecked() if hasattr(self, "chk_dialogue_panel") else bool(self.settings.get("dialogue_panel", False)),
+                "window_roi": self.window_roi,
                 "narrate": self.chk_narrate.isChecked() if hasattr(self, "chk_narrate") else bool(self.settings.get("narrate", False)),
                 "minimize_to_tray": self.chk_minimize_tray.isChecked() if hasattr(self, "chk_minimize_tray") else False,
                 "target_app_process": self._target_window.process_name if self._target_window else "",
@@ -2266,12 +2273,10 @@ class MainWindow(QMainWindow):
         capture = self._ensure_screen_capture()
         if capture is not None and not capture.has_frame:
             self._select_region_after_share = True
-            self.lbl_toggle_desc.setText(
-                ui(
-                    "Waiting for screen sharing: share your whole screen.",
-                    "Ekran paylaşımı bekleniyor: tüm ekranınızı paylaşın.",
-                )
-            )
+            self._show_waiting_for_share()
+            return
+        if capture is not None and capture.is_window:
+            self._pick_window_region()
             return
 
         is_ocr_active = bool(self.worker is not None and self.worker.running)
@@ -3056,7 +3061,8 @@ class MainWindow(QMainWindow):
             self.roi = self._validate_roi(cfg["roi"])
             self.overlay.align_to_roi(self.roi)
             if self.worker and self.worker.running:
-                self.worker.update_roi(self.roi)
+                if not (self.screen_capture is not None and self.screen_capture.is_window):
+                    self.worker.update_roi(self.roi)
         if cfg.get("ocr_mode"):
             idx = self.combo_ocr_mode.findData(cfg["ocr_mode"])
             if idx >= 0:
@@ -3244,7 +3250,7 @@ class MainWindow(QMainWindow):
         if not needs_screen_share():
             return None
         if self.screen_capture is None:
-            capture = ScreenShareCapture(QGuiApplication.primaryScreen(), parent=self)
+            capture = self._create_screen_capture()
             capture.first_frame.connect(self._on_screen_share_started)
             # Queued, so a failure during start() is handled after the worker exists.
             capture.failed.connect(
@@ -3253,6 +3259,66 @@ class MainWindow(QMainWindow):
             self.screen_capture = capture
             capture.start()
         return self.screen_capture
+
+    def _create_screen_capture(self):
+        """Offers screens and windows where possible, otherwise Qt's screen-only capture."""
+        screen = QGuiApplication.primaryScreen()
+        # Opt-in until it has passed a live test; screen capture through Qt is the proven path.
+        if os.environ.get("SUBVISION_WINDOW_CAPTURE") != "1" or not helper_available():
+            return ScreenShareCapture(screen, parent=self)
+        geometry, ratio = screen.geometry(), screen.devicePixelRatio()
+        capture = PortalCapture(
+            (geometry.left(), geometry.top(), round(geometry.width() * ratio), round(geometry.height() * ratio)),
+            max_fps=int(self.tuning.scan_fps),
+            parent=self,
+        )
+        capture.cancelled.connect(self._on_screen_share_cancelled, Qt.ConnectionType.QueuedConnection)
+        capture.resized.connect(self._on_shared_window_resized, Qt.ConnectionType.QueuedConnection)
+        return capture
+
+    def _show_waiting_for_share(self) -> None:
+        self.lbl_toggle_desc.setText(
+            ui(
+                "Waiting for screen sharing: choose your whole screen or a window.",
+                "Ekran paylaşımı bekleniyor: tüm ekranınızı veya bir pencere seçin.",
+            )
+        )
+
+    def _on_screen_share_cancelled(self) -> None:
+        self._release_screen_capture()
+        self.lbl_toggle_desc.setText(ui("Screen sharing cancelled.", "Ekran paylaşımı iptal edildi."))
+
+    def _on_shared_window_resized(self) -> None:
+        self.stop_translation(reset_ui=True)
+        self.lbl_toggle_desc.setText(
+            ui("The window changed size. Select the region again.", "Pencere boyutu değişti. Alanı yeniden seçin.")
+        )
+
+    def _window_roi_fits(self) -> bool:
+        """A saved window region only applies to a window of the size it was drawn on."""
+        roi = self.window_roi
+        return bool(roi) and tuple(roi.get("frame", ())) == tuple(self.screen_capture.frame_size)
+
+    def _pick_window_region(self) -> None:
+        was_running = bool(self.worker is not None and self.worker.running)
+        if was_running:
+            self.toggle_translation()
+        capture = self.screen_capture
+        frame = capture.grab()
+        if not frame.any():
+            return
+        roi = pick_region(frame, parent=self)
+        if roi is not None and capture is self.screen_capture:
+            self.window_roi = {**roi, "frame": [frame.shape[1], frame.shape[0]]}
+            size = f"{roi['width']} × {roi['height']} px"
+            self.lbl_roi_badge.setText(size)
+            self.btn_select_roi.setText(ui(f" Select Region {size}", f" Alan Seç {size}"))
+            self.lbl_toggle_desc.setText(
+                ui("Window region selected. Press Start.", "Pencere alanı seçildi. Başlat'a basın.")
+            )
+            self._save_settings()
+        if was_running and self._window_roi_fits():
+            self.toggle_translation()
 
     def _on_screen_share_started(self) -> None:
         if self.worker is not None:
@@ -3266,9 +3332,13 @@ class MainWindow(QMainWindow):
         if self._select_region_after_share:
             self._select_region_after_share = False
             self.open_roi_selector()
+        elif self._start_after_share:
+            self._start_after_share = False
+            self.toggle_translation()
 
     def _release_screen_capture(self) -> None:
         self._select_region_after_share = False
+        self._start_after_share = False
         if self.screen_capture is not None:
             self.screen_capture.stop()
             self.screen_capture.deleteLater()
@@ -3324,10 +3394,29 @@ class MainWindow(QMainWindow):
                 if hasattr(self, "combo_input_source")
                 else "ocr"
             )
-            self.overlay.align_to_roi(self.roi)
-            self.overlay.set_subtitle("")
-            if not self.roi_selector.isVisible():
-                self.overlay.show()
+            window_roi = None
+            if input_source != "audio":
+                if self._start_after_share:
+                    self._release_screen_capture()  # pressed again while waiting: ask again
+                capture = self._ensure_screen_capture()
+                if capture is not None and not capture.has_frame:
+                    self._start_after_share = True
+                    self._show_waiting_for_share()
+                    return
+                if capture is not None and capture.is_window:
+                    if not self._window_roi_fits():
+                        self._pick_window_region()
+                        if not self._window_roi_fits():
+                            return
+                    window_roi = self.window_roi
+
+            if window_roi is None:
+                self.overlay.align_to_roi(self.roi)
+                self.overlay.set_subtitle("")
+                if not self.roi_selector.isVisible():
+                    self.overlay.show()
+            else:
+                self.overlay.set_subtitle("")  # the window's screen position is unknown
 
             if input_source == "audio" and AudioCaptureTranslateWorker is not None:
                 whisper_model = (
@@ -3360,7 +3449,7 @@ class MainWindow(QMainWindow):
                 self.worker = CaptureTranslateWorker(
                     ocr_engine=self.ocr_engine,
                     translator=self.translator,
-                    roi=self.roi,
+                    roi=window_roi or self.roi,
                     scan_interval_sec=self.tuning.scan_interval_sec,
                     idle_scan_interval_sec=self.tuning.idle_scan_interval_sec,
                     target_filter=self._target_window,
@@ -3389,8 +3478,10 @@ class MainWindow(QMainWindow):
             else:
                 self.lbl_toggle_desc.setText(ui("Tight Fit · Live Capture Active", "Sıkı Hizalama · Canlı Yakalama Aktif"))
             self._set_toggle_button_style(active=True)
-            if self.worker is not None and self.screen_capture and not self.screen_capture.has_frame:
-                self.lbl_toggle_desc.setText(ui("Waiting for screen sharing: share your whole screen.", "Ekran paylaşımı bekleniyor: tüm ekranınızı paylaşın."))
+            if window_roi is not None:
+                self.lbl_toggle_desc.setText(
+                    ui("Window capture · translations show here only", "Pencere yakalama · çeviriler yalnızca burada görünür")
+                )
 
     def _on_subtitle_updated(
         self,
@@ -3407,6 +3498,8 @@ class MainWindow(QMainWindow):
             self.overlay.set_subtitle("")
             self._stop_preview()
             self.narrator.say(en_text, (layout or {}).get("entries"))
+        elif self.screen_capture is not None and self.screen_capture.is_window:
+            self.overlay.set_subtitle("")
         else:
             self.overlay.set_subtitle(
                 tr_text,
@@ -4185,17 +4278,7 @@ def main():
 
     window = MainWindow()
     if isinstance(lock_handle, tuple) and lock_handle[0] == "qt_ipc" and lock_handle[1] is not None:
-        ipc_server = lock_handle[1]
-
-        def _on_ipc_wake() -> None:
-            while ipc_server.hasPendingConnections():
-                conn = ipc_server.nextPendingConnection()
-                if conn is not None:
-                    conn.close()
-                    conn.deleteLater()
-            window._restore_from_tray()
-
-        ipc_server.newConnection.connect(_on_ipc_wake)
+        serve_remote_commands(lock_handle[1], window)
 
     window.show()
     ret = app.exec()

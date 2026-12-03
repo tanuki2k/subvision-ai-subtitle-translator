@@ -50,6 +50,7 @@ class ScreenShareCapture(QObject):
     shortcut: captures the primary screen only; add a screen choice for multi-monitor use.
     """
 
+    is_window = False  # screens only; PortalCapture handles windows
     first_frame = pyqtSignal()
     failed = pyqtSignal(str)
 

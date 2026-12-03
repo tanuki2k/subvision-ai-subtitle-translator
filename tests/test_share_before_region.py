@@ -14,7 +14,7 @@ class TestShareBeforeRegion(unittest.TestCase):
         self.window.worker = self.window.audio_worker = None
         self.window._select_region_after_share = False
         self.window.screen_capture = None
-        self.capture = SimpleNamespace(has_frame=False)
+        self.capture = SimpleNamespace(has_frame=False, is_window=False)
 
         def ensure():
             self.window.screen_capture = self.capture

@@ -949,6 +949,18 @@ class MainWindow(QMainWindow):
         self.btn_select_roi.clicked.connect(self.open_roi_selector)
         cmd_row.addWidget(self.btn_select_roi)
 
+        # Wayland: sharing is kept for the session, so offer a way to pick another window or screen.
+        self.btn_change_share = QPushButton(ui("Change Window", "Pencereyi Değiştir"))
+        self.btn_change_share.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_change_share.setMinimumHeight(38)
+        self.btn_change_share.setStyleSheet(self.btn_select_roi.styleSheet())
+        self.btn_change_share.setToolTip(
+            ui("Share a different window or screen", "Başka bir pencere veya ekran paylaşın")
+        )
+        self.btn_change_share.clicked.connect(self.change_shared_window)
+        self.btn_change_share.setVisible(needs_screen_share())
+        cmd_row.addWidget(self.btn_change_share)
+
         # Ana Yüksek Kontrastlı Düz Beyaz Başlat CTA (F8)
         self.btn_toggle = QPushButton()  # text set by _set_toggle_button_style
         self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3287,6 +3299,15 @@ class MainWindow(QMainWindow):
         capture.cancelled.connect(self._on_screen_share_cancelled, Qt.ConnectionType.QueuedConnection)
         capture.resized.connect(self._on_shared_window_resized, Qt.ConnectionType.QueuedConnection)
         return capture
+
+    def change_shared_window(self) -> None:
+        """Drops the current share, then asks for a new one and the region on it."""
+        if QApplication.activeModalWidget() is not None:
+            return
+        self.stop_translation(reset_ui=True)
+        self._release_screen_capture()
+        self.window_roi = None
+        self.open_roi_selector()
 
     def _show_waiting_for_share(self) -> None:
         self.lbl_toggle_desc.setText(

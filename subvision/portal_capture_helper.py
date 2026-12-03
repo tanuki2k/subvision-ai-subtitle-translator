@@ -118,6 +118,7 @@ def main(max_fps: int) -> None:
     except _Cancelled:
         _status(event="cancelled")
         return
+    _status(event="ready", source_type=source_type)
     # videorate drops surplus frames before the costly conversion.
     pipeline = Gst.parse_launch(
         f"pipewiresrc fd={fd} path={node} always-copy=true "

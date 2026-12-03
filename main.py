@@ -3287,8 +3287,8 @@ class MainWindow(QMainWindow):
     def _create_screen_capture(self):
         """Offers screens and windows where possible, otherwise Qt's screen-only capture."""
         screen = QGuiApplication.primaryScreen()
-        # Opt-in until it has passed a live test; screen capture through Qt is the proven path.
-        if os.environ.get("SUBVISION_WINDOW_CAPTURE") != "1" or not helper_available():
+        # Falls back to screen-only capture through Qt when the helper's dependencies are missing.
+        if not helper_available():
             return ScreenShareCapture(screen, parent=self)
         geometry, ratio = screen.geometry(), screen.devicePixelRatio()
         capture = PortalCapture(

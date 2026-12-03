@@ -69,9 +69,12 @@ def generate_visual_assets(bm: Dict) -> None:
     ve Anlaşılır Karşılaştırmalı Performans İnfografiğini (assets/benchmark_chart.png) üretir.
     """
     from PIL import Image
-    from PyQt6.QtCore import Qt
+    from PyQt6.QtCore import QLocale, Qt
     from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
     from PyQt6.QtWidgets import QApplication
+
+    os.environ["SUBVISION_UI_LANG"] = "en"
+    QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
 
     import main as app_main
 
@@ -95,10 +98,12 @@ def generate_visual_assets(bm: Dict) -> None:
             sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
         )
 
-    # 2. Studio Arayüz Önizleme Görseli (assets/ui_preview.png)
+    # 2. Studio UI Preview Screenshots (assets/ui_preview*.png)
     win = app_main.MainWindow()
-    win.resize(880, 665)
+    win.resize(1040, 680)
     win.combo_ocr_mode.setCurrentIndex(0)
+    if win.combo_profile.count() > 0 and win.combo_profile.itemText(0) == "Varsayılan":
+        win.combo_profile.setItemText(0, "Default")
     win.chk_bilingual.setChecked(True)
     win._select_color_swatch("#FACC15")
     win.translator.total_requests = 24
@@ -126,7 +131,7 @@ def generate_visual_assets(bm: Dict) -> None:
     )
     app.processEvents()
     win._on_model_ready()
-    win.lbl_scene_tag.setText("Canlı Yakalama · 30 FPS")
+    win.lbl_scene_tag.setText("Live Capture · 30 FPS")
     win._switch_tab(0)
     win.repaint()
     app.processEvents()
@@ -157,46 +162,46 @@ def generate_visual_assets(bm: Dict) -> None:
     cp.setBrush(QColor("#0F1626"))
     cp.drawRoundedRect(14, 14, 1052, 592, 16, 16)
 
-    # Başlık
+    # Title
     ui_font = get_ui_font_family()
     cp.setPen(QColor("#FFFFFF"))
     cp.setFont(QFont(ui_font, 16, QFont.Weight.Black))
-    cp.drawText(36, 52, "⚡ SubVision AI — Gerçek Zamanlı Performans & Gecikme Analizi")
+    cp.drawText(36, 52, "SubVision AI — Real-Time Performance & Latency Analysis")
 
     cp.setPen(QColor("#94A3B8"))
     cp.setFont(QFont(ui_font, 9, QFont.Weight.DemiBold))
     cpu_label = bm.get("cpu_name", "CPU")
     ctype_label = str(bm.get("compute_type", "INT8")).upper()
     sub_hdr = (
-        f"Test Donanımı: {cpu_label} ({bm['cpu_logical_cores']} Mantıksal Çekirdek / {bm['nmt_threads']} Aktif NMT Thread)   •   "
-        f"CTranslate2 {ctype_label} + RapidOCR ONNX   •   Anlık Algı Eşiği: < 150 ms"
+        f"Test Hardware: {cpu_label} ({bm['cpu_logical_cores']} Logical Cores / {bm['nmt_threads']} Active NMT Threads)   •   "
+        f"CTranslate2 {ctype_label} + RapidOCR ONNX   •   Instant Threshold: < 150 ms"
     )
     cp.drawText(36, 75, sub_hdr)
 
-    # Üst Özet KPI Kutuları (4 Adet Anlaşılır Kazanım Kartı)
+    # Top Summary KPI Cards
     summary_cards = [
         (
-            "OCR OKUMA HIZI",
+            "OCR READ LATENCY",
             f"{bm['fast_ocr_1line_ms']:.1f} ms",
-            f"Standart OCR'dan ({bm['full_ocr_dbnet_ms']:.0f} ms) {bm['ocr_speedup_factor']}x daha hızlı",
+            f"{bm['ocr_speedup_factor']}x faster than full OCR ({bm['full_ocr_dbnet_ms']:.0f} ms)",
             "#22C55E",
         ),
         (
-            "YENİ CÜMLE TOPLAM SÜRE",
+            "COLD END-TO-END",
             f"{bm['e2e_cold_short_ms']:.1f} ms",
-            "Göz kırpmasından hızlı (<150 ms anlık algı)",
+            "Faster than a blink (<150 ms instant feel)",
             "#38BDF8",
         ),
         (
-            "ÖNBELLEKLİ TOPLAM SÜRE",
+            "CACHED END-TO-END",
             f"{bm['e2e_cached_ms']:.1f} ms",
-            "Tek bir 60 FPS video karesi süresinde yanıt",
+            "Responds within a single 60 FPS frame",
             "#A78BFA",
         ),
         (
-            "EKRAN KARTI (VRAM) YÜKÜ",
+            "GPU / VRAM OVERHEAD",
             "0 MB",
-            "Oyunlarda ve 4K videolarda sıfır FPS kaybı",
+            "Zero FPS loss in games and 4K video",
             "#FACC15",
         ),
     ]
@@ -228,71 +233,71 @@ def generate_visual_assets(bm: Dict) -> None:
         cp.drawText(cx + 14, cy + 76, c_desc)
         cx += cw + 18
 
-    # Alt Bölüm Başlığı
+    # Lower Section Heading
     cp.setPen(QColor("#38BDF8"))
-    cp.setFont(QFont("Segoe UI", 10, QFont.Weight.ExtraBold))
+    cp.setFont(QFont(ui_font, 10, QFont.Weight.ExtraBold))
     cp.drawText(
         36,
         222,
-        "📊  AŞAMA BAZLI GECİKME KARŞILAŞTIRMASI (Daha Kısa Çubuk = Daha Hızlı Yanıt)",
+        "STAGE-BY-STAGE LATENCY COMPARISON (Shorter Bar = Faster Response)",
     )
 
     bars = [
         (
-            "1. Frame Diff Lock (Altyazı Sabitken)",
-            "Altyazı değişmediğinde OCR/NMT çalışmaz",
+            "1. Frame Diff Lock (Static Subtitle)",
+            "Skips OCR/NMT completely while caption is unchanged",
             bm["pixel_lock_avg_ms"],
             "#38BDF8",
-            f"{bm['pixel_lock_avg_ms']:.2f} ms  (%0.2 CPU Uyku Modu)",
+            f"{bm['pixel_lock_avg_ms']:.2f} ms  (0.2% CPU Sleep)",
         ),
         (
-            "2. RAM LRU Cache & Sözlük Hit",
-            "Daha önce çevrilen veya kalıp cümle yanıtı",
+            "2. RAM LRU Cache & Glossary Hit",
+            "Instant lookup for repeated lines or lore terms",
             bm["cache_hit_ms"],
             "#A78BFA",
-            f"{bm['cache_hit_ms']:.4f} ms  (Anında Yanıt)",
+            f"{bm['cache_hit_ms']:.4f} ms  (Instant Hit)",
         ),
         (
-            "3. SubVision AI Hızlı OCR (1 Satır)",
-            "Yatay satır projeksiyonu + CRNN okuyucu",
+            "3. SubVision AI Fast OCR (1 Line)",
+            "Horizontal row projection + CRNN recognizer",
             bm["fast_ocr_1line_ms"],
             "#22C55E",
-            f"{bm['fast_ocr_1line_ms']:.1f} ms  ({bm['ocr_speedup_factor']}x Daha Hızlı)",
+            f"{bm['fast_ocr_1line_ms']:.1f} ms  ({bm['ocr_speedup_factor']}x Faster)",
         ),
         (
-            "4. Geleneksel Tam Kare OCR (DBNet)",
-            "Standart metin arama + okuma yaklaşımı",
+            "4. Traditional Full-Frame OCR (DBNet)",
+            "Standard full-box text detection + recognition",
             bm["full_ocr_dbnet_ms"],
             "#64748B",
-            f"{bm['full_ocr_dbnet_ms']:.1f} ms  (Geleneksel Yöntem)",
+            f"{bm['full_ocr_dbnet_ms']:.1f} ms  (Legacy Pipeline)",
         ),
         (
-            "5. CTranslate2 INT8 NMT (Kısa Replik)",
-            f"Opus-MT Big INT8 CPU ({bm['nmt_threads']} Thread)",
+            "5. CTranslate2 INT8 NMT (Short Line)",
+            f"Opus-MT Big INT8 CPU ({bm['nmt_threads']} Threads)",
             bm["nmt_short_ms"],
             "#FACC15",
             f"{bm['nmt_short_ms']:.1f} ms  (0 MB VRAM)",
         ),
         (
-            "6. Uçtan Uca Toplam (Önbellekli Replik)",
-            "Ekran Yakalama + Hızlı OCR + RAM Önbellek",
+            "6. End-to-End Total (Cached Line)",
+            "Screen Capture + Fast OCR + RAM Cache",
             bm["e2e_cached_ms"],
             "#10B981",
-            f"{bm['e2e_cached_ms']:.1f} ms  (Ultra Hızlı)",
+            f"{bm['e2e_cached_ms']:.1f} ms  (Ultra Fast)",
         ),
         (
-            "7. Uçtan Uca Toplam (Yeni Kısa Replik)",
-            "Ekran Yakalama + Hızlı OCR + INT8 Çeviri",
+            "7. End-to-End Total (New Short Line)",
+            "Screen Capture + Fast OCR + INT8 Translation",
             bm["e2e_cold_short_ms"],
             "#3B82F6",
-            f"{bm['e2e_cold_short_ms']:.1f} ms  (<150 ms Anlık Eşik Altı)",
+            f"{bm['e2e_cold_short_ms']:.1f} ms  (<150 ms Instant)",
         ),
         (
-            "8. Uçtan Uca Toplam (Yeni Uzun Replik)",
-            "14-18 kelimelik uzun dizi/film diyaloğu",
+            "8. End-to-End Total (New Long Line)",
+            "14–18 word movie / show dialogue line",
             bm["e2e_cold_med_ms"],
             "#6366F1",
-            f"{bm['e2e_cold_med_ms']:.1f} ms  (Gerçek Zamanlı)",
+            f"{bm['e2e_cold_med_ms']:.1f} ms  (Real-Time)",
         ),
     ]
 
@@ -300,13 +305,13 @@ def generate_visual_assets(bm: Dict) -> None:
     track_w = 410
     max_scale_ms = 165.0
 
-    # 150 ms İnsan Gözü Anlık Algı Eşiği Dikey Referans Çizgisi
+    # 150 ms Human Perception Threshold Reference Line
     thresh_x = track_x + int((150.0 / max_scale_ms) * track_w)
     cp.setPen(QPen(QColor("#EF4444"), 1.5, Qt.PenStyle.DashLine))
     cp.drawLine(thresh_x, 235, thresh_x, 582)
     cp.setPen(QColor("#F87171"))
-    cp.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-    cp.drawText(thresh_x - 85, 232, "150 ms Anlık Algı Sınırı ▾")
+    cp.setFont(QFont(ui_font, 8, QFont.Weight.Bold))
+    cp.drawText(thresh_x - 85, 232, "150 ms Instant Threshold ▾")
 
     y = 244
     for title_txt, sub_txt, val, color_hex, val_text in bars:
@@ -508,4 +513,28 @@ def run_benchmarks() -> Dict:
 
 
 if __name__ == "__main__":
-    run_benchmarks()
+    if "--assets-only" in sys.argv:
+        bm_path = os.path.join(REPO_ROOT, "benchmark_results.json")
+        if os.path.exists(bm_path):
+            with open(bm_path, "r", encoding="utf-8") as f:
+                bm_data = json.load(f)
+        else:
+            bm_data = {
+                "cpu_name": "AMD Ryzen 5 7500F 6-Core Processor",
+                "cpu_logical_cores": 12,
+                "compute_type": "INT8",
+                "nmt_threads": 6,
+                "pixel_lock_avg_ms": 0.19,
+                "cache_hit_ms": 0.0070,
+                "fast_ocr_1line_ms": 24.6,
+                "full_ocr_dbnet_ms": 107.3,
+                "ocr_speedup_factor": 4.4,
+                "nmt_short_ms": 69.0,
+                "e2e_cached_ms": 24.6,
+                "e2e_cold_short_ms": 93.6,
+                "e2e_cold_med_ms": 131.3,
+            }
+        generate_visual_assets(bm_data)
+        print("[OK] Regenerated English visual assets.")
+    else:
+        run_benchmarks()

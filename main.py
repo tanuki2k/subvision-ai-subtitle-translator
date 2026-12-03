@@ -209,7 +209,8 @@ class MainWindow(QMainWindow):
         self.screen_capture: Optional[ScreenShareCapture] = None
         self._select_region_after_share = False
         self._start_after_share = False
-        self.i18n = LanguageManager(self.settings.get("ui_language", "en"))
+        env_lang = os.environ.get("SUBVISION_UI_LANG", "").strip().lower()
+        self.i18n = LanguageManager(env_lang or self.settings.get("ui_language", "en"))
         set_ui_language(self.i18n.lang)
         problems = {voice: unavailable_reason(voice, DATA_DIR) for voice in VOICES}
         self._voices = [voice for voice in VOICES if problems[voice] is None]

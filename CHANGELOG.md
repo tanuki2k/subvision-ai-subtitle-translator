@@ -1,7 +1,24 @@
 # Changelog
 
 All notable changes to **SubVision AI** are documented in this file.
-This project adheres to [Semantic Versioning](https://semver.org/).
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Routine bug fixes, hardening, UI polish, and documentation updates are batched into **patch** releases (`x.y.Z`, e.g., `1.6.1`, `1.6.2`); minor (`x.Y.0`) bumps are reserved for substantial new features.
+
+## [Unreleased]
+
+> **Next planned release:** `1.6.1` (Patch — Stability, Full EN UI Localization & Hardening)
+
+### Fixed
+- **Runtime & Packaging Hardening:** Added missing `MainWindow.stop_translation()` and `ContextAwareTranslator.set_cpu_threads()`/`unload()` methods, dynamically embedded all `subvision/*.py` and `glossaries/*.json` in the Windows Online Setup, replaced glossary placeholders with distinct NMT-safe anchors, and fixed Ruff lint issues.
+- **Complete English Studio UI Localization (`subvision/i18n.py`, `main.py`):** Wired remaining hardcoded Turkish Studio, Dialogue History, and Settings/Telemetry UI labels to `LanguageManager` so switching to English localizes the entire desktop interface cleanly.
+
+### Security
+- **API, Updater & Local Hardening:** Sent Gemini API key via `x-goog-api-key` header with error scrubbing, enforced HTTPS/loopback URL validation, hardened fail-closed SHA-256 + Linux/arch-safe updater checks, atomic `0o600` settings, per-user `QLocalServer`, and website security headers.
+
+### Documentation
+- **English README Preview & Benchmark Assets (`scripts/benchmark.py`):** Regenerated `assets/ui_preview.png`, `assets/ui_preview_history.png`, `assets/ui_preview_settings.png`, and `assets/benchmark_chart.png` in 100% English at `1040×680` (`v1.6.0`), replacing the legacy Turkish `v1.4.0` screenshots.
+- **Release & Versioning Discipline:** Standardized Keep a Changelog `[Unreleased]` tracking and patch-first SemVer release guidelines (`CONTRIBUTING.md`, `.github/release.yml`).
 
 ## [1.6.0] — 2026-11-23
 
@@ -60,3 +77,5 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Asynchronous **Latest-Frame-Wins** pipeline (`LatestTextSlot`) eliminating subtitle queue lag (~88 ms end-to-end).
 - Universal CPU / ISA detection (`hardware.py`) with automatic compute-type fallback (`INT8` → `INT8_FLOAT32` → `INT16` → `FLOAT32`).
 - Built-in hardware benchmark suite (`benchmark.py`) and 22 automated pipeline tests (`test_pipeline.py`).
+
+[Unreleased]: https://github.com/Andacbasaran/subvision-ai-subtitle-translator/compare/v1.6.0...HEAD

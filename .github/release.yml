@@ -2,40 +2,32 @@ changelog:
   exclude:
     labels:
       - ignore-for-release
-      - duplicate
-      - invalid
-      - wontfix
     authors:
       - dependabot
   categories:
-    - title: "🚀 Features"
+    - title: Security & Hardening
       labels:
-        - feat
-        - feature
-        - enhancement
-    - title: "🐛 Bug Fixes"
+        - security
+        - hardening
+    - title: Bug Fixes & Stability
       labels:
-        - fix
         - bug
-        - bugfix
-    - title: "⚡ Performance"
+        - fix
+        - stability
+    - title: New Features
       labels:
-        - perf
-        - performance
-    - title: "📦 Packaging & CI"
+        - enhancement
+        - feature
+    - title: UI, Localization & Documentation
       labels:
-        - ci
-        - build
-        - packaging
-        - release
-    - title: "📚 Documentation"
-      labels:
-        - docs
+        - ui
+        - i18n
         - documentation
-    - title: "🧹 Maintenance"
+    - title: Packaging, CI & Compatibility
       labels:
-        - chore
-        - refactor
-        - test
-        - dependencies
+        - packaging
+        - ci
+        - compatibility
+    - title: Other Changes
+      labels:
         - "*"

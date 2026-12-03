@@ -57,3 +57,16 @@ QT_QPA_PLATFORM=offscreen python -m unittest test_pipeline -v
 - Preserve **100% offline default behavior** (CTranslate2 INT8 on CPU, 0 MB VRAM) — optional cloud/audio features must remain opt-in with graceful fallback.
 - Add or update unit tests in `test_pipeline.py` for any new logic.
 - Follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
+
+## Versioning & Release Notes Policy
+
+This project follows [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PATCH`) and [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) with a **patch-first release discipline**:
+
+- **PATCH (`x.y.Z`, e.g. `1.0.0` → `1.0.1` → `1.0.2`):** Default increment for bug fixes, stability/hardening passes, security patches, UI polish, i18n/localization updates, README/screenshot refreshes, and CI/packaging adjustments.
+- **MINOR (`x.Y.0`, e.g. `1.0.x` → `1.1.0`):** Reserved exclusively for substantial, backwards-compatible new user-facing features or architectural capabilities.
+- **MAJOR (`X.0.0`):** Reserved for breaking changes or generational rewrites.
+
+### Changelog Workflow
+1. Record every notable change under `## [Unreleased]` in `CHANGELOG.md` using standard sections (`Added`, `Changed`, `Fixed`, `Security`, `Documentation`).
+2. Batch routine fixes into clean patch releases instead of bumping minor versions for small updates.
+3. On release day, promote `## [Unreleased]` to `## [X.Y.Z] — YYYY-MM-DD`, update the comparison links at the bottom of `CHANGELOG.md`, and tag `vX.Y.Z`.

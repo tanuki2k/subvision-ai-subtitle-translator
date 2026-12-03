@@ -3349,6 +3349,7 @@ class MainWindow(QMainWindow):
             self.lbl_toggle_desc.setText(
                 ui("Window region selected. Press Start.", "Pencere alanı seçildi. Başlat'a basın.")
             )
+            self.overlay.hide()  # still framing the old screen region
             self._save_settings()
         if was_running and self._window_roi_fits():
             self.toggle_translation()
@@ -3450,7 +3451,9 @@ class MainWindow(QMainWindow):
                 if not self.roi_selector.isVisible():
                     self.overlay.show()
             else:
-                self.overlay.set_subtitle("")  # the window's screen position is unknown
+                # The window's screen position is unknown, so the frame and subtitle can't be placed.
+                self.overlay.set_subtitle("")
+                self.overlay.hide()
 
             if input_source == "audio" and AudioCaptureTranslateWorker is not None:
                 whisper_model = (
@@ -3652,6 +3655,8 @@ class MainWindow(QMainWindow):
     def _on_ocr_debug(self, data) -> None:
         if not self.chk_debug_ocr.isChecked():
             return
+        if self.screen_capture is not None and self.screen_capture.is_window:
+            return  # the readout is placed beside a region on screen; a window has none
         roi = getattr(self.overlay, "_last_roi", None) or self.roi
         self.ocr_debug_overlay.set_region(roi)
         if data.get("status") == "EMPTY":

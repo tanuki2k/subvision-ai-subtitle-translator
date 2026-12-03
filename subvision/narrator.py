@@ -248,6 +248,9 @@ class Narrator:
         self.cast: Optional[Callable] = None  # type of text -> voice for a character or skill
         self._heard: deque = deque(maxlen=200)  # (group, sentence) pairs
         self._to_remember: list = []
+        # How the last subtitle was sorted and what it led to, for the on-screen debug view:
+        # {"entries": [(kind, text)], "segments": [(type, text)]}
+        self.last_decision: Optional[dict] = None
         threading.Thread(target=self._run, name="SubVision-Narrator", daemon=True).start()
 
     def say(self, subtitle: str, entries=None) -> None:
@@ -256,15 +259,19 @@ class Narrator:
             remember = []
             script = None
             if self.dialogue_panel:
-                segments, remember = panel_segments(
-                    entries or [("body", subtitle)], self._heard, self.read_kinds
-                )
+                sorted_entries = list(entries or [("body", subtitle)])
+                segments, remember = panel_segments(sorted_entries, self._heard, self.read_kinds)
+                self.last_decision = {"entries": sorted_entries, "segments": list(segments)}
                 body = " ".join(text for _kind, text in segments)
                 chosen = [(self._voice_for(kind), text) for kind, text in segments]
                 if any(voice for voice, _text in chosen):
                     script = chosen
             else:
                 _speaker, body = extract_speaker_and_body(subtitle.strip())
+                self.last_decision = {
+                    "entries": [("body", subtitle)],
+                    "segments": [(None, body)] if body else [],
+                }
             if not body or body == self._last:
                 return
             self._last = body

@@ -88,7 +88,7 @@ from subvision.narrator import (
     voice_label,
 )
 from subvision.ocr_engine import SubtitleOCREngine
-from subvision.overlay_ui import ROISelectorOverlay, SubtitleOverlayWindow
+from subvision.overlay_ui import OCRDebugOverlay, ROISelectorOverlay, SubtitleOverlayWindow
 from subvision.portal_capture import PortalCapture, helper_available
 from subvision.profiles import (
     ProfileManager,
@@ -294,6 +294,7 @@ class MainWindow(QMainWindow):
         self._initializing: bool = True
 
         self.overlay = SubtitleOverlayWindow()
+        self.ocr_debug_overlay = OCRDebugOverlay()
         self.roi_selector = ROISelectorOverlay(
             on_selected=self._on_roi_selected,
             on_cancelled=self._on_roi_cancelled,
@@ -1188,6 +1189,16 @@ class MainWindow(QMainWindow):
         self.chk_guide.setChecked(False)
         self.chk_guide.toggled.connect(self.overlay.set_guide_border)
         app_hdr.addWidget(self.chk_guide)
+        self.chk_debug_ocr = FlatSwitch(ui("Show what OCR detects", "OCR'ın algıladığını göster"))
+        self.chk_debug_ocr.setToolTip(
+            ui(
+                "Debug: marks each detected line (green kept, red dropped) with its text and score, beside the capture region.",
+                "Hata ayıklama: algılanan her satırı (yeşil kabul, kırmızı elendi) metni ve skoruyla yakalama bölgesinin yanında gösterir.",
+            )
+        )
+        self.chk_debug_ocr.setChecked(False)
+        self.chk_debug_ocr.toggled.connect(self._on_debug_ocr_toggled)
+        app_hdr.addWidget(self.chk_debug_ocr)
         app_lay.addLayout(app_hdr)
 
         # Dinamik Sıkı Hizalama Canlı Karşılaştırma Kartı (Figma Frame 04 uyarlaması)
@@ -3368,6 +3379,7 @@ class MainWindow(QMainWindow):
             self.worker = None
             w_ref.stop()
             self._retire_worker(w_ref)
+        self.ocr_debug_overlay.hide()
         # Sharing never started (e.g. the prompt was cancelled): ask again next time.
         if self.screen_capture is not None and not self.screen_capture.has_frame:
             self._release_screen_capture()
@@ -3458,6 +3470,8 @@ class MainWindow(QMainWindow):
                     parent=self,
                 )
                 self.worker.skip_translation = self.chk_narrate.isChecked()
+                self.worker.debug_ocr = self.chk_debug_ocr.isChecked()
+                self.worker.ocr_debug.connect(self._on_ocr_debug)
                 self.worker.subtitle_updated.connect(self._on_subtitle_updated)
                 self.worker.subtitle_cleared.connect(self._on_subtitle_cleared)
                 self.worker.target_focus_changed.connect(self._on_target_focus_changed)
@@ -3499,6 +3513,7 @@ class MainWindow(QMainWindow):
             self.overlay.set_subtitle("")
             self._stop_preview()
             self.narrator.say(en_text, (layout or {}).get("entries"))
+            self.ocr_debug_overlay.show_narration(self.narrator.last_decision)
         elif self.screen_capture is not None and self.screen_capture.is_window:
             self.overlay.set_subtitle("")
         else:
@@ -3606,6 +3621,23 @@ class MainWindow(QMainWindow):
         lay.addWidget(lbl_tr)
 
         return card
+
+    def _on_debug_ocr_toggled(self, enabled: bool) -> None:
+        if self.worker is not None:
+            self.worker.debug_ocr = bool(enabled)
+        if not enabled:
+            self.ocr_debug_overlay.hide()
+
+    def _on_ocr_debug(self, data) -> None:
+        if not self.chk_debug_ocr.isChecked():
+            return
+        roi = getattr(self.overlay, "_last_roi", None) or self.roi
+        self.ocr_debug_overlay.set_region(roi)
+        if data.get("status") == "EMPTY":
+            self.ocr_debug_overlay.show_narration(None)
+        self.ocr_debug_overlay.show_result(data)
+        if not self.ocr_debug_overlay.isVisible():
+            self.ocr_debug_overlay.show()
 
     def _on_subtitle_cleared(self) -> None:
         self.overlay.set_subtitle("")

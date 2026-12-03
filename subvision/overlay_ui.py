@@ -861,6 +861,167 @@ class AlignmentFrame(QWidget):
             painter.end()
 
 
+class OCRDebugOverlay(QWidget):
+    """
+    Debug view of the last OCR pass: a box per detected line (green kept, red dropped) with the
+    text and its score, and a status line. The labels sit in a strip beside the region, never
+    inside it, so OCR cannot read them back. Boxes are drawn over the text only when the window
+    is hidden from capture.
+    """
+
+    STRIP_H = 20
+    LINE_H = 17
+    MAX_ROWS = 12  # the strip has a fixed size so the window never has to resize
+    MARGIN = 6  # left of the region, where each line's marker goes
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowFlags(overlay_window_flags(sys.platform, QGuiApplication.platformName()))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self._roi = QRect(0, 0, 400, 100)
+        self._data: Optional[Dict] = None
+        self._narration: Optional[Dict] = None
+        self._excluded = False
+        self._strip_below = True
+        self._placed = False
+        self._rows = self.MAX_ROWS
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        _configure_macos_overlay_window(self)
+        self._excluded = set_window_exclude_from_capture(self, True)
+        self._place()
+
+    def set_region(self, roi: Dict[str, int]) -> None:
+        x = int(round(roi.get("qt_left", roi["left"])))
+        y = int(round(roi.get("qt_top", roi["top"])))
+        w = max(40, int(round(roi.get("qt_width", roi["width"]))))
+        h = max(18, int(round(roi.get("qt_height", roi["height"]))))
+        self._roi = QRect(x, y, w, h)
+        self._place()  # every time: some desktops only honour a position given after the window is shown
+        self.update()
+
+    def show_result(self, data: Optional[Dict]) -> None:
+        self._data = data
+        self.update()
+
+    def show_narration(self, decision: Optional[Dict]) -> None:
+        """How the narrator sorted the last subtitle and what it will say."""
+        self._narration = decision
+        self.update()
+
+    def _narration_rows(self) -> List[Tuple[str, str]]:
+        d = self._narration
+        if not d:
+            return []
+        rows = [("sort", "Categorised as:")]
+        rows += [("entry", f"  {kind:<7} {text}") for kind, text in d["entries"]]
+        rows.append(("sort", "Will say:"))
+        if d["segments"]:
+            rows += [("say", f"  [{(kind or 'dialogue')}] {text}") for kind, text in d["segments"]]
+        else:
+            rows.append(("none", "  nothing (already heard, or that type is switched off)"))
+        return rows
+
+    def _strip_height(self) -> int:
+        return self.STRIP_H + self.LINE_H * self._rows
+
+    def _used_height(self) -> int:
+        return self.STRIP_H + self.LINE_H * self._rows
+
+    def _place(self) -> None:
+        """The strip goes on whichever side of the region has more room, and shrinks to fit it."""
+        screen = QGuiApplication.screenAt(self._roi.center()) or QGuiApplication.primaryScreen()
+        sg = screen.geometry() if screen else self._roi.adjusted(0, -400, 0, 400)
+        below = sg.bottom() - self._roi.bottom()
+        above = self._roi.top() - sg.top()
+        self._strip_below = below >= above or below >= self.STRIP_H + self.LINE_H * self.MAX_ROWS
+        room = below if self._strip_below else above
+        self._rows = max(2, min(self.MAX_ROWS, (room - self.STRIP_H - 4) // self.LINE_H))
+        strip = self._strip_height()
+        top = self._roi.top() if self._strip_below else self._roi.top() - strip
+        self.setGeometry(
+            self._roi.left() - self.MARGIN, top, self._roi.width() + self.MARGIN, self._roi.height() + strip
+        )
+        self._placed = True
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            data = self._data or {}
+            strip = self._strip_height()
+            roi_top = 0 if self._strip_below else strip
+            strip_top = self._roi.height() if self._strip_below else 0
+            used = self._used_height()
+            w = self.width()
+            m = self.MARGIN
+            rw = self._roi.width()
+
+            painter.fillRect(QRect(0, strip_top, w, used), QColor(12, 14, 20, 225))
+            font = QFont("monospace")
+            font.setStyleHint(QFont.StyleHint.Monospace)
+            font.setPixelSize(12)
+            painter.setFont(font)
+
+            status = data.get("status", "WAITING")
+            note = f"OCR {status}"
+            if data.get("implausible"):
+                note += f" · dropped as implausible: {data['implausible'][:60]}"
+            elif not data.get("lines"):
+                note += " · no text found"
+            painter.setPen(QColor(245, 158, 11))
+            painter.drawText(6, strip_top + 14, note)
+
+            size = data.get("size") or (0, 0)
+            pw, ph = size
+            # What the narrator made of the text matters most, so the OCR lines give way to it.
+            narration = self._narration_rows()
+            if len(narration) > self._rows - 1:  # tight: drop the headings
+                narration = [row for row in narration if row[0] != "sort"]
+            ocr_cap = max(1, self._rows - len(narration))
+            for i, ln in enumerate(data.get("lines", [])):
+                kept = ln["kept"]
+                colour = QColor(34, 197, 94) if kept else QColor(239, 68, 68)
+                x1, y1, x2, y2 = ln["box"]
+                y = strip_top + self.STRIP_H + i * self.LINE_H
+                if pw and ph:
+                    fy1 = roi_top + y1 / ph * self._roi.height()
+                    fy2 = roi_top + y2 / ph * self._roi.height()
+                    # Marker on the left of the region, outside the pixels OCR reads.
+                    painter.fillRect(QRectF(0, fy1, 4, max(2.0, fy2 - fy1)), colour)
+                    if self._excluded:
+                        painter.setPen(QPen(colour, 1.5))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawRect(
+                            QRectF(m + x1 / pw * rw, fy1, (x2 - x1) / pw * rw, fy2 - fy1)
+                        )
+
+                if i >= ocr_cap:
+                    continue  # keep the markers for every line, but the text stops at the strip's end
+                painter.setPen(colour)
+                tag = "kept" if kept else "drop"
+                painter.drawText(6, y + 12, f"{tag} {ln['score']:.2f}  {ln['text']}")
+
+            y = strip_top + self.STRIP_H + min(ocr_cap, max(1, len(data.get("lines", [])))) * self.LINE_H
+            palette = {
+                "sort": QColor(245, 158, 11),
+                "entry": QColor(96, 165, 250),
+                "say": QColor(196, 181, 253),
+                "none": QColor(161, 161, 170),
+            }
+            fm = painter.fontMetrics()
+            for role, text in narration:
+                if y + self.LINE_H > strip_top + strip:
+                    break
+                painter.setPen(palette[role])
+                painter.drawText(6, y + 12, fm.elidedText(text, Qt.TextElideMode.ElideRight, w - 12))
+                y += self.LINE_H
+        finally:
+            painter.end()
+
+
 class SubtitleOverlayWindow(QWidget):
     """
     Oyun, dizi veya film üzerinde tıklamaları arkaya geçiren (Click-Through),

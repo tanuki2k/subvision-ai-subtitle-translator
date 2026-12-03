@@ -92,6 +92,9 @@ class SubtitleOCREngine:
         self._last_read_boxes: List[Tuple[int, int, int, int]] = []
         self._last_read_proc_shape: Tuple[int, int] = (0, 0)
         self._last_read_layout: Optional[Dict] = None
+        # What the last read saw, for the on-screen debug overlay: every line found, kept or not.
+        self.debug_seq: int = 0
+        self.last_debug: Optional[Dict] = None
 
         if not lazy_init:
             self.ensure_initialized()
@@ -596,6 +599,7 @@ class SubtitleOCREngine:
         scores: List[float] = []
         measured_h = 0
         measured_lines = 0
+        debug_lines: List[Dict] = []
 
         if self.use_color_mask:
             if precomputed_mask is not None:
@@ -615,6 +619,11 @@ class SubtitleOCREngine:
                         sc = float(score)
                         # Kısa 1-4 harfli okumalarda hayalet paraziti önlemek için daha sıkı güven eşiği
                         min_req = 0.72 if len(t_clean) <= 4 else 0.60
+                        if idx < len(crop_boxes):
+                            debug_lines.append(
+                                {"box": tuple(crop_boxes[idx]), "text": t_clean, "score": sc,
+                                 "kept": bool(sc >= min_req and t_clean)}
+                            )
                         if sc >= min_req and t_clean:
                             valid_lines.append(t_clean)
                             scores.append(sc)
@@ -654,6 +663,10 @@ class SubtitleOCREngine:
                                     if x2 > x1 and y2 > y1:
                                         raw_db_boxes.append((x1, y1, x2, y2))
                                         box_heights.append(y2 - y1)
+                                        debug_lines.append(
+                                            {"box": (x1, y1, x2, y2), "text": t_clean,
+                                             "score": sc, "kept": True}
+                                        )
                                 except Exception:
                                     pass
                         line_boxes = raw_db_boxes
@@ -682,6 +695,10 @@ class SubtitleOCREngine:
                             if x2 > x1 and y2 > y1:
                                 raw_db_boxes.append((x1, y1, x2, y2))
                                 box_heights.append(y2 - y1)
+                                debug_lines.append(
+                                    {"box": (x1, y1, x2, y2), "text": t_clean,
+                                     "score": sc, "kept": True}
+                                )
                         except Exception:
                             pass
                 line_boxes = raw_db_boxes
@@ -700,9 +717,19 @@ class SubtitleOCREngine:
         if self.dialogue_panel and cleaned:
             cleaned = " ".join(valid_lines)  # keep the punctuation that ends the panel
 
+        rejected = ""
         if cleaned and not is_plausible_subtitle_text(cleaned, avg_confidence=avg_conf):
+            rejected = cleaned
             cleaned = ""
             avg_conf = 0.0
+
+        self.last_debug = {
+            "size": (proc_w, proc_h),
+            "lines": debug_lines,
+            "text": cleaned,
+            "implausible": rejected,
+        }
+        self.debug_seq += 1
 
         if cleaned and accepted_boxes:
             self._last_read_boxes = accepted_boxes

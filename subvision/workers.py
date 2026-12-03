@@ -227,6 +227,7 @@ class CaptureTranslateWorker(QThread):
     subtitle_cleared = pyqtSignal()
     status_tick = pyqtSignal(str)
     target_focus_changed = pyqtSignal(bool)
+    ocr_debug = pyqtSignal(object)  # what the last OCR pass saw; only sent while debug_ocr is on
 
     def __init__(
         self,
@@ -244,6 +245,8 @@ class CaptureTranslateWorker(QThread):
         self.ocr_engine = ocr_engine
         self.translator = translator
         self.capture = capture  # None means capture with mss
+        self.debug_ocr = False
+        self._debug_seq = 0
         self.skip_translation = False  # True while only the original text is needed
         self.roi = dict(roi)
         self.scan_interval_sec = max(0.025, float(scan_interval_sec))
@@ -352,6 +355,16 @@ class CaptureTranslateWorker(QThread):
                         "height": int(roi_snap["height"]),
                     }
                     status, en_text, ocr_ms = self.ocr_engine.capture_and_read(capture_box, sct)
+
+                    if self.debug_ocr:
+                        if status == "EMPTY":
+                            self.ocr_debug.emit({"status": status, "lines": [], "text": ""})
+                        elif (
+                            self.ocr_engine.debug_seq != self._debug_seq
+                            and self.ocr_engine.last_debug
+                        ):
+                            self._debug_seq = self.ocr_engine.debug_seq
+                            self.ocr_debug.emit({**self.ocr_engine.last_debug, "status": status})
 
                     if status == "EMPTY":
                         self._slot.invalidate()
